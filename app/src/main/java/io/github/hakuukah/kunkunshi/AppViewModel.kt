@@ -13,6 +13,8 @@ import io.github.hakuukah.kunkunshi.core.Score
 import io.github.hakuukah.kunkunshi.core.Slot
 import io.github.hakuukah.kunkunshi.core.Symbol
 import io.github.hakuukah.kunkunshi.core.TranscribeOptions
+import io.github.hakuukah.kunkunshi.core.VocalSeparator
+import io.github.hakuukah.kunkunshi.audio.OnnxVocalModel
 import io.github.hakuukah.kunkunshi.core.Transcriber
 import io.github.hakuukah.kunkunshi.core.Tuning
 import io.github.hakuukah.kunkunshi.data.ScoreStore
@@ -219,11 +221,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update { it.copy(error = "音が短すぎます（1秒以上必要です）") }
             return
         }
-        update { it.copy(busyMessage = "工工四に起こしています") }
         val job = workJob
+        val melody = _state.value.melodyForNext
+        // メロディーモードでは、先に歌だけを取り出す（伴奏の音を拾わないため）。失敗したら元の音のまま進める
+        val separated = if (melody) separateVocals(audio, job) else null
+        val input = separated ?: audio
+        update { it.copy(busyMessage = "工工四に起こしています") }
         val result = withContext(Dispatchers.Default) {
             Transcriber(Resampler.ANALYSIS_RATE).transcribe(
-                audio,
+                input,
                 TranscribeOptions(tuning = _state.value.tuningForNext, rootMidi = _state.value.rootForNext, title = title,
                     melody = _state.value.melodyForNext),
                 isCancelled = { job?.isCancelled == true },
@@ -236,6 +242,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val saved = withContext(saveDispatcher) { store.save(StoredScore(score = result.score, notes = result.notes)) }
         player.stop()
         update { it.copy(screen = Screen.Editor(saved.id), current = saved, selected = null) }
+        if (melody && separated == null) {
+            update { it.copy(error = "この端末では歌を取り出せなかったので、伴奏も含めた音から作りました。伴奏の音が混ざっていることがあります") }
+        }
+    }
+
+    /** 歌だけを取り出す。モデルが使えない・メモリが足りないときは null（分離せずに進める）。 */
+    private suspend fun separateVocals(audio: FloatArray, job: Job?): FloatArray? {
+        update { it.copy(busyMessage = "歌を取り出しています") }
+        return withContext(Dispatchers.Default) {
+            try {
+                OnnxVocalModel(getApplication()).use { model ->
+                    // 10 秒ずつ区切る（モデルの1回分に収まり、メモリを抑えられる）
+                    VocalSeparator(segmentSec = 10.0, overlapSec = 1.0, model = model).separate(audio, isCancelled = { job?.isCancelled == true }) { p ->
+                        update { it.copy(busyMessage = "歌を取り出しています（${(p * 100).toInt()}%）") }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // モデルの読み込み失敗（対応していない端末など）やメモリ不足でも、元の音で続ける
+                null
+            }
+        }
     }
 
     // ---- 修正 ----

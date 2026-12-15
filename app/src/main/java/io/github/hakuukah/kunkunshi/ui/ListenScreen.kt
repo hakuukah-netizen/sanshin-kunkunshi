@@ -159,7 +159,7 @@ fun ListenScreen(state: UiState, vm: AppViewModel, onEnterPip: (() -> Unit)?) {
                 }
                 if (state.melodyForNext) {
                     Text(
-                        "歌のメロディーを、三線で弾ける高さに移して工工四にします。",
+                        "先に歌だけを取り出し（スマホの中で処理）、そのメロディーを三線で弾ける高さに移して工工四にします。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

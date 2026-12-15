@@ -22,6 +22,23 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // ボーカル分離の計算部分（ネイティブ）は、実機で使う ARM 向けだけ入れてアプリを小さくする
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    packaging {
+        // ONNX Runtime の .so は大きいので、APK の中では圧縮しておく（ダウンロードを小さくする）
+        jniLibs { useLegacyPackaging = true }
+    }
+
+    lint {
+        // ChromeOS（x86_64）には今は対応しない。ARM のスマホだけを対象にしている
+        disable += "ChromeOsAbiSupport"
+    }
+
+    androidResources {
+        // モデルは圧縮せずに入れて、そのまま読み込む
+        noCompress += "onnx"
     }
 
     signingConfigs {
@@ -66,5 +83,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
+    // ボーカル分離のモデルをスマホの中で動かす（MIT ライセンス）
+    implementation(libs.onnxruntime.android)
     testImplementation(libs.junit)
 }
