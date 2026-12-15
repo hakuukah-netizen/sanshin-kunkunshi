@@ -50,6 +50,8 @@ data class Score(
     val durationSec: Double = 0.0,
     /** のばしの空白を省いて詰めた並びかどうか（詰めるとリズムは分からなくなる）。 */
     val compact: Boolean = false,
+    /** メロディーモード（三線以外の曲を移したもの）で作ったか。 */
+    val melody: Boolean = false,
 ) {
     val symbolCount: Int get() = cells.sumOf { c -> c.slots.count { it.symbol != null } }
     val needsCheckCount: Int get() = cells.sumOf { c -> c.slots.count { it.needsCheck } }

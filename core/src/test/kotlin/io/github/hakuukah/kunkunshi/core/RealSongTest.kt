@@ -114,8 +114,8 @@ class RealSongTest {
         return 1.0 - d[expected.size][got.size].toDouble() / expected.size
     }
 
-    private fun run(audio: FloatArray, label: String): Score {
-        val score = Transcriber(16000).transcribe(audio).score
+    private fun run(audio: FloatArray, label: String, options: TranscribeOptions = TranscribeOptions()): Score {
+        val score = Transcriber(16000).transcribe(audio, options).score
         val exp = expected
         val acc = accuracy(exp, symbolsOf(score))
         val empty = score.cells.count { it.isEmpty }
@@ -169,9 +169,13 @@ class RealSongTest {
     }
 
     @Test
-    fun singingWithoutSanshin() {
-        // 三線が入っていない歌の録音でも、歌の旋律を三線の音域に移して書けるか
-        val score = run(band(voiceGain = 0.5, bassGain = 0.3, padGain = 0.15, drumGain = 0.3, sanshin = false), "三線なしの歌")
-        assertTrue(accuracy(expected, symbolsOf(score)) >= 0.4)
+    fun melodyModeForSongWithoutSanshin() {
+        // 三線なしの歌（ボーカル分離のあとを想定：歌と、取り切れなかった少しの伴奏）を、
+        // メロディーモードで三線の工工四に移す
+        val score = run(
+            band(voiceGain = 0.5, bassGain = 0.03, padGain = 0.02, drumGain = 0.05, sanshin = false),
+            "メロディーモード", TranscribeOptions(melody = true),
+        )
+        assertTrue(accuracy(expected, symbolsOf(score)) >= 0.6)
     }
 }

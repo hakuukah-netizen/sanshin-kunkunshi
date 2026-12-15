@@ -77,6 +77,7 @@ class ScoreStore(context: Context) {
             put("firstBeatSec", sc.firstBeatSec)
             put("durationSec", sc.durationSec)
             put("compact", sc.compact)
+            put("melody", sc.melody)
             put("cells", JSONArray().apply {
                 for (c in sc.cells) put(JSONArray().apply {
                     for (sl in c.slots) put(JSONObject().apply {
@@ -123,6 +124,7 @@ class ScoreStore(context: Context) {
                 cells = cells,
                 durationSec = o.optDouble("durationSec", 0.0),
                 compact = o.optBoolean("compact", false),
+                melody = o.optBoolean("melody", false),
             )
             return StoredScore(o.getString("id"), o.optLong("updatedAt"), score, notes)
         }

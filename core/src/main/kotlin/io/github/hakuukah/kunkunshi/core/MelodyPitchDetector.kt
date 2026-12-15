@@ -75,9 +75,15 @@ class MelodyPitchDetector(
                 sal[c] = s
                 if (best < 0 || s > sal[best]) best = c
             }
-            // 1オクターブ下の候補が、ほぼ同じ強さなら低いほうを選ぶ（倍音だけ拾うのを防ぐ）
+            // 1オクターブ下の候補は、その奇数倍音（基本の高さの 1, 3, 5 倍）にも音があるときだけ選ぶ。
+            // 偶数倍音は今の候補の倍音と重なるので、それだけでは本当に低い音か区別できない
             val octaveDown = best - (12 / stepSemitones).toInt()
-            if (octaveDown >= 0 && sal[octaveDown] > sal[best] * 0.9) best = octaveDown
+            if (octaveDown >= 0 && sal[octaveDown] > sal[best] * 0.9) {
+                val f = midiToHz(candidates[octaveDown])
+                val odd = peakNear(mag, f / binHz) + peakNear(mag, 3 * f / binHz)
+                val even = peakNear(mag, 2 * f / binHz) + peakNear(mag, 4 * f / binHz)
+                if (odd > even * 0.35) best = octaveDown
+            }
             val sorted = sal.sortedArray()
             val median = sorted[sorted.size / 2]
             val clarity = if (sal[best] <= 0) 0.0 else ((sal[best] - median) / sal[best]).coerceIn(0.0, 1.0)

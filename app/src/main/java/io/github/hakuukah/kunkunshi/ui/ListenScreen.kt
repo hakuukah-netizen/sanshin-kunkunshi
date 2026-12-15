@@ -142,6 +142,27 @@ fun ListenScreen(state: UiState, vm: AppViewModel, onEnterPip: (() -> Unit)?) {
                     },
                     style = MaterialTheme.typography.bodyLarge,
                 )
+                Text("曲の種類", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !state.melodyForNext,
+                        onClick = { vm.setMelodyForNext(false) },
+                        label = { Text("三線の曲") },
+                        enabled = !state.listening,
+                    )
+                    FilterChip(
+                        selected = state.melodyForNext,
+                        onClick = { vm.setMelodyForNext(true) },
+                        label = { Text("ほかの曲（歌のメロディー）") },
+                        enabled = !state.listening,
+                    )
+                }
+                if (state.melodyForNext) {
+                    Text(
+                        "歌のメロディーを、三線で弾ける高さに移して工工四にします。",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Text("調弦", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (t in Tuning.entries) {

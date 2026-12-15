@@ -51,6 +51,8 @@ data class UiState(
     val tuningForNext: Tuning = Tuning.HONCHOSHI,
     /** 次の聞き取りの合の高さ（MIDI）。null は自動。教本に「八本」などとあればそれを選ぶ。 */
     val rootForNext: Int? = null,
+    /** 三線以外の曲のメロディーを工工四にする（メロディーモード）。 */
+    val melodyForNext: Boolean = false,
     val source: InputSource = InputSource.default(),
 )
 
@@ -131,6 +133,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setTuningForNext(t: Tuning) = update { it.copy(tuningForNext = t) }
 
     fun setRootForNext(root: Int?) = update { it.copy(rootForNext = root) }
+
+    fun setMelodyForNext(melody: Boolean) = update { it.copy(melodyForNext = melody) }
 
     fun clearError() = update { it.copy(error = null) }
 
@@ -220,7 +224,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val result = withContext(Dispatchers.Default) {
             Transcriber(Resampler.ANALYSIS_RATE).transcribe(
                 audio,
-                TranscribeOptions(tuning = _state.value.tuningForNext, rootMidi = _state.value.rootForNext, title = title),
+                TranscribeOptions(tuning = _state.value.tuningForNext, rootMidi = _state.value.rootForNext, title = title,
+                    melody = _state.value.melodyForNext),
                 isCancelled = { job?.isCancelled == true },
             )
         }
@@ -297,7 +302,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 調弦・合の高さ・テンポを変えて並べ直す。手で直した内容は消える。 */
     fun rearrange(tuning: Tuning, rootMidi: Int, bpm: Double, compact: Boolean) {
         val cur = _state.value.current ?: return
-        val opts = TranscribeOptions(tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title, compact)
+        val opts = TranscribeOptions(tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title, compact, cur.score.melody)
         viewModelScope.launch {
             val t = withContext(Dispatchers.Default) { Transcriber.arrange(cur.notes, opts, cur.score.durationSec) }
             edit { t.score }

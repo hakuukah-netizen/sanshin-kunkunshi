@@ -4,7 +4,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 音の高さを工工四の文字に変える。 */
-class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, private val centsOffset: Double) {
+class SymbolMapper(
+    private val tuning: Tuning,
+    private val rootMidi: Int,
+    private val centsOffset: Double,
+    /** メロディーモードでは、合より低い音も1オクターブ上に移して書く（歌の低い音など）。 */
+    private val foldLow: Boolean = false,
+) {
     data class Mapped(val symbol: Symbol, val exact: Boolean, val deviation: Double)
 
     fun map(midi: Double, previous: Symbol?): Mapped {
@@ -19,6 +25,9 @@ class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, privat
         // 合より低い音は三線では出ないので、上に移さない（ベースなどの音）
         if (semitone - tuning.maxSemitone > 1) {
             table[semitone - 12]?.let { return Mapped(choose(it, previous), false, deviation) }
+        }
+        if (foldLow && tuning.minSemitone - semitone > 1) {
+            table[semitone + 12]?.let { return Mapped(choose(it, previous), false, deviation) }
         }
         // 表にない高さは、いちばん近い文字に寄せて「要確認」にする
         val nearest = table.keys.minBy { abs(it - rel) }
@@ -111,6 +120,8 @@ data class TranscribeOptions(
     val firstBeatSec: Double? = null,
     val title: String = "無題",
     val compact: Boolean = false,
+    /** 三線以外の曲のメロディーを、三線で弾ける高さに移して書く。 */
+    val melody: Boolean = false,
 )
 
 /** 途中経過も含めた解析結果。修正画面で調弦やテンポを変えたときに音の検出からやり直さずに済む。 */
@@ -134,7 +145,8 @@ class Transcriber(private val sampleRate: Int) {
         val normalized = normalize(samples)
         // 歌や伴奏が重なっていても旋律を取れる倍音和の方式を使う（YIN より混ざった音に強い）
         val frames = MelodyPitchDetector(sampleRate).analyze(normalized, isCancelled)
-        val notes = withoutBass(NoteSegmenter().segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE })
+        val segmenter = if (options.melody) NoteSegmenter(pitchFromWholeNote = true) else NoteSegmenter()
+        val notes = withoutBass(segmenter.segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE })
         return arrange(notes, options, samples.size.toDouble() / sampleRate)
     }
 
@@ -159,7 +171,7 @@ class Transcriber(private val sampleRate: Int) {
 
         /** 検出済みの音から、調弦・テンポを決めて工工四に並べる。 */
         fun arrange(notes: List<DetectedNote>, options: TranscribeOptions, durationSec: Double): Transcription {
-            val auto = RootEstimator.estimate(notes, options.tuning)
+            val auto = RootEstimator.estimate(notes, options.tuning, melody = options.melody)
             val root = options.rootMidi?.let { auto.copy(rootMidi = it) } ?: auto
             // テンポを指定されたときは推定しない（並べ直しを速くするため）
             val tempo = if (options.bpm != null && options.firstBeatSec != null) {
@@ -168,7 +180,7 @@ class Transcriber(private val sampleRate: Int) {
                 val auto = TempoEstimator.estimate(notes, fixedBpm = options.bpm)
                 TempoEstimate(options.bpm ?: auto.bpm, options.firstBeatSec ?: auto.firstBeatSec)
             }
-            val mapper = SymbolMapper(options.tuning, root.rootMidi, root.centsOffset)
+            val mapper = SymbolMapper(options.tuning, root.rootMidi, root.centsOffset, foldLow = options.melody)
             val cells = Quantizer.quantize(notes, mapper, tempo.bpm, tempo.firstBeatSec, compact = options.compact)
             val score = Score(
                 title = options.title,
@@ -179,6 +191,7 @@ class Transcriber(private val sampleRate: Int) {
                 cells = cells,
                 durationSec = durationSec,
                 compact = options.compact,
+                melody = options.melody,
             )
             return Transcription(notes, root, tempo, score)
         }

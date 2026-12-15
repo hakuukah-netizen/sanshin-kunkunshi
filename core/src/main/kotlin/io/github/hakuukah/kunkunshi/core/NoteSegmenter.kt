@@ -24,6 +24,8 @@ class NoteSegmenter(
     private val pitchChangeFrames: Int = 4,
     private val pitchStableSemitones: Double = 0.6,
     private val releaseFrames: Int = 6,
+    /** 歌声向け。出だしのしゃくり（約0.06秒）を除いた音全体の中央値を高さにする。 */
+    private val pitchFromWholeNote: Boolean = false,
 ) {
     fun segment(frames: List<Frame>): List<DetectedNote> {
         if (frames.size < 2) return emptyList()
@@ -54,8 +56,11 @@ class NoteSegmenter(
             val endSec = frames[end].timeSec + hop / 2
             if (endSec - startSec < minNoteSec) continue
             // 弾いた直後の安定した部分（最初の0.3秒）の中央値を音の高さにする
-            val head = voiced.filter { frames[it.first].timeSec - frames[onset].timeSec <= 0.3 }
-                .ifEmpty { voiced }
+            val head = if (pitchFromWholeNote) {
+                voiced.filter { frames[it.first].timeSec - frames[onset].timeSec >= 0.06 }.ifEmpty { voiced }
+            } else {
+                voiced.filter { frames[it.first].timeSec - frames[onset].timeSec <= 0.3 }.ifEmpty { voiced }
+            }
             val midi = median(head.map { it.second })
             val clarity = voiced.map { frames[it.first].clarity }.average()
             val voicedRatio = voiced.size.toDouble() / (end - onset + 1)
