@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,10 +73,7 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    val simple = stored?.score?.title?.endsWith(Simplifier.SUFFIX) == true
-                    TextButton(onClick = vm::openPair) { Text(if (simple) "→詳しい版" else "→かんたん版") }
-                },
+                title = {},
                 navigationIcon = { TextButton(onClick = vm::back) { Text("戻る") } },
                 actions = {
                     TextButton(onClick = vm::playScore) { Text("再生") }
@@ -92,12 +90,17 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
         }
         val score = stored.score
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Text(
-                "右の列から、上から下へ読みます（列の上の番号の順）。要確認 ${score.needsCheckCount} 音（赤いマス）",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            val simple = score.title.endsWith(Simplifier.SUFFIX)
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "右の列から、上から下へ読みます（列の上の番号の順）。要確認 ${score.needsCheckCount} 音（赤いマス）",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = vm::openPair) { Text(if (simple) "詳しい版へ" else "かんたん版へ", maxLines = 1) }
+            }
+            // 譜面は下の案内やパレットに重ならないよう、この枠の中だけに描く
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 KunkunshiGrid(score, state.selected, vm::select)
             }
             Palette(state, vm)
@@ -127,7 +130,12 @@ private fun KunkunshiGrid(score: Score, selected: Pair<Int, Int>?, onSelect: (Pa
     val current by rememberUpdatedState(score)
     val select by rememberUpdatedState(onSelect)
     // 工工四は右から左へ読むので、最初は右端を表示する
-    Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState(), reverseScrolling = true).padding(8.dp)) {
+    Box(
+        Modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState(), reverseScrolling = true)
+            .padding(8.dp),
+    ) {
         Canvas(
             Modifier
                 .size(with(density) { widthPx.toDp() }, with(density) { renderer.totalHeight().toDp() + 2.dp })
