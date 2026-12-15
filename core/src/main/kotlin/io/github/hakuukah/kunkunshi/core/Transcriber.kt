@@ -1,0 +1,132 @@
+package io.github.hakuukah.kunkunshi.core
+
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** 音の高さを工工四の文字に変える。 */
+class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, private val centsOffset: Double) {
+    data class Mapped(val symbol: Symbol, val exact: Boolean, val deviation: Double)
+
+    fun map(midi: Double, previous: Symbol?): Mapped {
+        val rel = midi - centsOffset - rootMidi
+        val semitone = rel.roundToInt()
+        val deviation = abs(rel - semitone)
+        val table = tuning.candidatesBySemitone
+        val exact = table[semitone]
+        if (exact != null) return Mapped(choose(exact, previous), true, deviation)
+        // 表にない高さは、いちばん近い文字に寄せて「要確認」にする
+        val nearest = table.keys.minBy { abs(it - rel) }
+        return Mapped(choose(table.getValue(nearest), previous), false, abs(rel - nearest))
+    }
+
+    /** 同じ高さを複数の弦で出せるときは、前の音と同じ弦（指の移動が少ないほう）を選ぶ。 */
+    private fun choose(candidates: List<Symbol>, previous: Symbol?): Symbol {
+        if (candidates.size == 1 || previous == null) return candidates.first()
+        return candidates.minBy { abs(it.string.ordinal - previous.string.ordinal) }
+    }
+}
+
+/** 音を拍の格子（1拍 = 1マス、半拍まで）に並べる。 */
+object Quantizer {
+    fun quantize(
+        notes: List<DetectedNote>,
+        mapper: SymbolMapper,
+        bpm: Double,
+        firstBeatSec: Double,
+        lowConfidence: Double = 0.45,
+    ): List<Cell> {
+        if (notes.isEmpty()) return listOf(Cell.EMPTY)
+        val half = 60.0 / bpm / 2
+        // 半拍の位置ごとに、いちばん自信のある音を1つだけ残す
+        val byHalf = sortedMapOf<Int, DetectedNote>()
+        for (n in notes) {
+            val idx = ((n.startSec - firstBeatSec) / half).roundToInt().coerceAtLeast(0)
+            val cur = byHalf[idx]
+            if (cur == null || n.confidence > cur.confidence) byHalf[idx] = n
+        }
+        val lastHalf = byHalf.lastKey()
+        val beats = lastHalf / 2 + 1
+        val cells = ArrayList<Cell>(beats)
+        var previous: Symbol? = null
+        fun slotFor(n: DetectedNote?): Slot {
+            if (n == null) return Slot(null)
+            val m = mapper.map(n.midi, previous)
+            previous = m.symbol
+            val check = !m.exact || n.confidence < lowConfidence || m.deviation > 0.35
+            return Slot(m.symbol, n.confidence, check, n.startSec)
+        }
+        for (b in 0 until beats) {
+            val on = byHalf[2 * b]
+            val off = byHalf[2 * b + 1]
+            val first = slotFor(on)
+            cells += if (off == null) Cell(listOf(first)) else Cell(listOf(first, slotFor(off)))
+        }
+        return cells
+    }
+}
+
+/** 解析の設定。null の項目は自動で推定する。 */
+data class TranscribeOptions(
+    val tuning: Tuning = Tuning.HONCHOSHI,
+    val rootMidi: Int? = null,
+    val bpm: Double? = null,
+    val firstBeatSec: Double? = null,
+    val title: String = "無題",
+)
+
+/** 途中経過も含めた解析結果。修正画面で調弦やテンポを変えたときに音の検出からやり直さずに済む。 */
+data class Transcription(
+    val notes: List<DetectedNote>,
+    val root: RootEstimate,
+    val tempo: TempoEstimate,
+    val score: Score,
+)
+
+/**
+ * 音声（モノラル、-1〜1）から工工四の下書きを作る。
+ * 音声はこの関数の中だけで使い、どこにも保存しない。
+ */
+class Transcriber(private val sampleRate: Int) {
+    fun transcribe(samples: FloatArray, options: TranscribeOptions = TranscribeOptions()): Transcription {
+        val normalized = normalize(samples)
+        val frames = PitchDetector(sampleRate).analyze(normalized)
+        val notes = NoteSegmenter().segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE }
+        return arrange(notes, options, samples.size.toDouble() / sampleRate)
+    }
+
+    companion object {
+        /** 三線で出る音の高さの範囲（倍音や雑音を除くため）。 */
+        val SANSHIN_MIDI_RANGE = 38.0..88.0
+
+        /** 検出済みの音から、調弦・テンポを決めて工工四に並べる。 */
+        fun arrange(notes: List<DetectedNote>, options: TranscribeOptions, durationSec: Double): Transcription {
+            val auto = RootEstimator.estimate(notes, options.tuning)
+            val root = options.rootMidi?.let { auto.copy(rootMidi = it) } ?: auto
+            val autoTempo = TempoEstimator.estimate(notes)
+            val tempo = TempoEstimate(
+                options.bpm ?: autoTempo.bpm,
+                options.firstBeatSec ?: autoTempo.firstBeatSec,
+            )
+            val mapper = SymbolMapper(options.tuning, root.rootMidi, root.centsOffset)
+            val cells = Quantizer.quantize(notes, mapper, tempo.bpm, tempo.firstBeatSec)
+            val score = Score(
+                title = options.title,
+                tuning = options.tuning,
+                rootMidi = root.rootMidi,
+                bpm = tempo.bpm,
+                firstBeatSec = tempo.firstBeatSec,
+                cells = cells,
+                durationSec = durationSec,
+            )
+            return Transcription(notes, root, tempo, score)
+        }
+
+        fun normalize(x: FloatArray): FloatArray {
+            var peak = 0f
+            for (v in x) peak = maxOf(peak, abs(v))
+            if (peak < 1e-6f) return x.copyOf()
+            val g = 0.9f / peak
+            return FloatArray(x.size) { x[it] * g }
+        }
+    }
+}

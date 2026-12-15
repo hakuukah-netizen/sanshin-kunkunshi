@@ -1,0 +1,109 @@
+package io.github.hakuukah.kunkunshi.core
+
+/** 検出した1音。midi は小数（半音未満のずれを含む）。 */
+data class DetectedNote(
+    val startSec: Double,
+    val endSec: Double,
+    val midi: Double,
+    val confidence: Double,
+)
+
+/**
+ * フレーム列を音の並びに区切る。
+ *
+ * 三線は弾いた瞬間に音量が跳ね上がり、その後減衰する。そこで
+ * 「音量の急な立ち上がり」と「音程の変化」の両方を音の始まりとして扱う。
+ */
+class NoteSegmenter(
+    private val onsetRatio: Double = 1.6,
+    private val minGapSec: Double = 0.06,
+    private val minNoteSec: Double = 0.05,
+    private val pitchChangeSemitones: Double = 0.8,
+    private val pitchChangeFrames: Int = 3,
+    private val releaseFrames: Int = 6,
+) {
+    fun segment(frames: List<Frame>): List<DetectedNote> {
+        if (frames.size < 2) return emptyList()
+        val hop = frames[1].timeSec - frames[0].timeSec
+        val onsets = findOnsets(frames, hop)
+        val notes = ArrayList<DetectedNote>()
+        for ((k, onset) in onsets.withIndex()) {
+            val limit = if (k + 1 < onsets.size) onsets[k + 1] else frames.size
+            // 無音が続いたら音の終わりとする
+            var end = onset
+            var silent = 0
+            var i = onset
+            while (i < limit) {
+                if (frames[i].midi == null) {
+                    silent++
+                    if (silent >= releaseFrames) break
+                } else {
+                    silent = 0
+                    end = i
+                }
+                i++
+            }
+            val voiced = (onset..end).mapNotNull { idx -> frames[idx].midi?.let { idx to it } }
+            if (voiced.size < 3) continue
+            val startSec = frames[onset].timeSec - hop / 2
+            val endSec = frames[end].timeSec + hop / 2
+            if (endSec - startSec < minNoteSec) continue
+            // 弾いた直後の安定した部分（最初の0.3秒）の中央値を音の高さにする
+            val head = voiced.filter { frames[it.first].timeSec - frames[onset].timeSec <= 0.3 }
+                .ifEmpty { voiced }
+            val midi = median(head.map { it.second })
+            val clarity = voiced.map { frames[it.first].clarity }.average()
+            val voicedRatio = voiced.size.toDouble() / (end - onset + 1)
+            notes += DetectedNote(startSec, endSec, midi, (clarity * voicedRatio).coerceIn(0.0, 1.0))
+        }
+        return notes
+    }
+
+    private fun findOnsets(frames: List<Frame>, hop: Double): List<Int> {
+        val minGap = (minGapSec / hop).toInt().coerceAtLeast(1)
+        val onsets = ArrayList<Int>()
+        var last = -minGap
+        var currentPitch: Double? = null
+        var changeRun = 0
+        for (i in frames.indices) {
+            val f = frames[i]
+            val lookback = (maxOf(0, i - 5) until i).map { frames[it].rms }
+            val floor = lookback.minOrNull() ?: 0.0
+            val attack = f.midi != null && f.rms > floor * onsetRatio && (i == 0 || frames[i - 1].rms < f.rms)
+            val wasSilent = i > 0 && frames[i - 1].midi == null && f.midi != null
+            var isOnset = (attack || wasSilent) && i - last >= minGap
+            if (!isOnset && f.midi != null && currentPitch != null &&
+                kotlin.math.abs(f.midi - currentPitch) >= pitchChangeSemitones
+            ) {
+                changeRun++
+                if (changeRun >= pitchChangeFrames && i - last >= minGap) {
+                    onsets += i - pitchChangeFrames + 1
+                    last = i - pitchChangeFrames + 1
+                    currentPitch = f.midi
+                    changeRun = 0
+                    continue
+                }
+            } else {
+                changeRun = 0
+            }
+            if (isOnset) {
+                // 立ち上がりの数フレームは音量が増え続けるので、山の手前まで進めて重複を避ける
+                onsets += i
+                last = i
+                currentPitch = f.midi
+            } else if (f.midi != null && currentPitch == null) {
+                currentPitch = f.midi
+            } else if (f.midi == null) {
+                currentPitch = null
+            }
+        }
+        return onsets
+    }
+
+    companion object {
+        fun median(values: List<Double>): Double {
+            val s = values.sorted()
+            return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+        }
+    }
+}

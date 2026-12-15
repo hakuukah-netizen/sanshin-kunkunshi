@@ -1,0 +1,101 @@
+package io.github.hakuukah.kunkunshi.core
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** 合（男弦の開放）の高さを推定した結果。centsOffset は全体の高さのずれ（半音単位、-0.5〜0.5）。 */
+data class RootEstimate(val rootMidi: Int, val centsOffset: Double, val fitRatio: Double)
+
+object RootEstimator {
+    /** 三線の合として現実的な範囲（E2〜D#4 付近）。 */
+    val ROOT_RANGE = 40..63
+
+    fun estimate(notes: List<DetectedNote>, tuning: Tuning, preferredRoot: Int = 48): RootEstimate {
+        if (notes.isEmpty()) return RootEstimate(preferredRoot, 0.0, 0.0)
+        // 三線は平均律からずれて調弦されることが多いので、まず全体のずれを円周平均で求める
+        var sx = 0.0
+        var sy = 0.0
+        for (n in notes) {
+            val a = 2 * PI * (n.midi - floor(n.midi))
+            sx += cos(a) * n.confidence
+            sy += sin(a) * n.confidence
+        }
+        var offset = atan2(sy, sx) / (2 * PI)
+        if (offset > 0.5) offset -= 1.0
+        if (offset < -0.5) offset += 1.0
+        val semis = tuning.candidatesBySemitone.keys
+        val total = notes.sumOf { it.confidence }.coerceAtLeast(1e-9)
+        var best = RootEstimate(preferredRoot, offset, -1.0)
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (root in ROOT_RANGE) {
+            var fit = 0.0
+            for (n in notes) {
+                val s = (n.midi - offset).roundToInt() - root
+                if (s in semis) fit += n.confidence
+            }
+            val ratio = fit / total
+            // 同点なら、よくある高さ（preferredRoot）に近いほうを選ぶ
+            val score = ratio - abs(root - preferredRoot) * 0.002
+            if (score > bestScore) {
+                bestScore = score
+                best = RootEstimate(root, offset, ratio)
+            }
+        }
+        return best
+    }
+}
+
+data class TempoEstimate(val bpm: Double, val firstBeatSec: Double)
+
+object TempoEstimator {
+    /**
+     * 音の出だしが「拍か半拍」に最もよく乗るテンポと拍の位置を探す。
+     * 速いテンポほど細かい格子になり当てはまりやすいので、民謡でよくある 100 前後を少し優先する。
+     */
+    fun estimate(notes: List<DetectedNote>, minBpm: Double = 50.0, maxBpm: Double = 200.0): TempoEstimate {
+        if (notes.size < 4) return TempoEstimate(100.0, notes.firstOrNull()?.startSec ?: 0.0)
+        val onsets = notes.map { it.startSec }
+        val weights = notes.map { 0.3 + it.confidence }
+        val sigma = 0.025
+        var best = TempoEstimate(100.0, onsets.first())
+        var bestScore = Double.NEGATIVE_INFINITY
+        var bpm = minBpm
+        while (bpm <= maxBpm) {
+            val beat = 60.0 / bpm
+            val grid = beat / 2
+            val phases = 24
+            for (p in 0 until phases) {
+                val phase = onsets.first() + grid * p / phases
+                var fit = 0.0
+                var onBeat = 0.0
+                for (i in onsets.indices) {
+                    val pos = (onsets[i] - phase) / grid
+                    val d = (pos - pos.roundToInt()) * grid
+                    val g = exp(-d * d / (2 * sigma * sigma)) * weights[i]
+                    fit += g
+                    if (pos.roundToInt() % 2 == 0) onBeat += g
+                }
+                // 表拍に多く乗るほうを拍の頭にする。格子が細かいほど当てはまりやすいので罰を入れる
+                val prior = -0.5 * (ln(bpm / 100.0) / 0.35).let { it * it }
+                val score = fit / onsets.size + 0.15 * onBeat / onsets.size + 0.08 * prior
+                if (score > bestScore) {
+                    bestScore = score
+                    best = TempoEstimate(bpm, phase)
+                }
+            }
+            bpm += 0.5
+        }
+        // 拍の頭を最初の音より前に戻す
+        val beat = 60.0 / best.bpm
+        var first = best.firstBeatSec
+        while (first - beat >= -beat / 4 && first - beat >= 0) first -= beat
+        return TempoEstimate(best.bpm, first)
+    }
+}

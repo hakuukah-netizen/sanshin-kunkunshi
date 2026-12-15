@@ -1,0 +1,200 @@
+package io.github.hakuukah.kunkunshi.ui
+
+import android.content.Intent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import io.github.hakuukah.kunkunshi.AppViewModel
+import io.github.hakuukah.kunkunshi.UiState
+import io.github.hakuukah.kunkunshi.core.PitchNames
+import io.github.hakuukah.kunkunshi.core.SanshinString
+import io.github.hakuukah.kunkunshi.core.Score
+import io.github.hakuukah.kunkunshi.core.Symbol
+import io.github.hakuukah.kunkunshi.core.Tuning
+import io.github.hakuukah.kunkunshi.export.KunkunshiRenderer
+import io.github.hakuukah.kunkunshi.export.PdfExporter
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(state: UiState, vm: AppViewModel) {
+    val stored = state.current
+    val context = LocalContext.current
+    var showSettings by remember { mutableStateOf(false) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stored?.score?.title ?: "", maxLines = 1) },
+                navigationIcon = { TextButton(onClick = vm::back) { Text("戻る") } },
+                actions = {
+                    TextButton(onClick = vm::playScore) { Text("再生") }
+                    TextButton(onClick = vm::stopPlayback) { Text("停止") }
+                    TextButton(onClick = { showSettings = true }) { Text("設定") }
+                    TextButton(onClick = {
+                        val s = stored?.score ?: return@TextButton
+                        val file = PdfExporter.export(context, s)
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                        val send = Intent(Intent.ACTION_SEND).setType("application/pdf")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(Intent.createChooser(send, "PDF を共有"))
+                    }) { Text("PDF") }
+                },
+            )
+        },
+    ) { pad ->
+        if (stored == null) {
+            Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) { Text("見つかりませんでした") }
+            return@Scaffold
+        }
+        val score = stored.score
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            Text(
+                "${score.tuning.label}　合 = ${PitchNames.name(score.rootMidi)}　♩= ${score.bpm.toInt()}　" +
+                    "要確認 ${score.needsCheckCount} 音（赤いマス）",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                KunkunshiGrid(score, state.selected, vm::select)
+            }
+            Palette(state, vm)
+        }
+    }
+    if (showSettings && stored != null) {
+        SettingsDialog(stored.score, onDismiss = { showSettings = false }, onRename = vm::rename) { t, r, b ->
+            vm.rearrange(t, r, b)
+            showSettings = false
+        }
+    }
+}
+
+@Composable
+private fun KunkunshiGrid(score: Score, selected: Pair<Int, Int>?, onSelect: (Pair<Int, Int>?) -> Unit) {
+    val density = LocalDensity.current
+    val cellPx = with(density) { 46.dp.toPx() }
+    val renderer = remember(cellPx) { KunkunshiRenderer(cellPx) }
+    val columns = maxOf(1, renderer.columnCount(score.cells.size))
+    val widthPx = columns * renderer.columnWidth
+    val current by rememberUpdatedState(score)
+    // 工工四は右から左へ読むので、最初は右端を表示する
+    Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState(), reverseScrolling = true).padding(8.dp)) {
+        Canvas(
+            Modifier
+                .size(with(density) { widthPx.toDp() }, with(density) { renderer.height().toDp() + 2.dp })
+                .pointerInput(renderer) {
+                    detectTapGestures { o -> onSelect(renderer.hitTest(current, widthPx, 0f, o.x, o.y)) }
+                },
+        ) {
+            drawIntoCanvas { renderer.draw(it.nativeCanvas, score, size.width, 0f, selected = selected) }
+        }
+    }
+}
+
+@Composable
+private fun Palette(state: UiState, vm: AppViewModel) {
+    val selected = state.selected
+    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (selected == null) {
+                Text("マスをタップすると、文字を選び直せます。", modifier = Modifier.padding(8.dp))
+                return@Column
+            }
+            for (string in SanshinString.entries.reversed()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(string.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(40.dp))
+                    for (sym in Symbol.entries.filter { it.string == string }) {
+                        OutlinedButton(onClick = { vm.setSymbol(sym) }, modifier = Modifier.width(56.dp)) {
+                            Text(sym.char, style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { vm.setSymbol(null) }) { Text("空欄") }
+                TextButton(onClick = vm::toggleSplit) { Text("2つ割り") }
+                TextButton(onClick = vm::insertCell) { Text("マスを挿入") }
+                TextButton(onClick = vm::deleteCell) { Text("マスを削除") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDialog(
+    score: Score,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+    onRearrange: (Tuning, Int, Double) -> Unit,
+) {
+    var title by remember { mutableStateOf(score.title) }
+    var tuning by remember { mutableStateOf(score.tuning) }
+    var root by remember { mutableIntStateOf(score.rootMidi) }
+    var bpm by remember { mutableDoubleStateOf(score.bpm) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("設定") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("曲名") }, singleLine = true)
+                TextButton(onClick = { onRename(title.ifBlank { "無題" }) }) { Text("曲名だけ保存") }
+                Text("ここから下を変えて「並べ直す」と、手で直した内容は消えます。", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (t in Tuning.entries) FilterChip(selected = tuning == t, onClick = { tuning = t }, label = { Text(t.label) })
+                }
+                Stepper("合の高さ", PitchNames.name(root), { root-- }, { root++ })
+                Stepper("テンポ", "${bpm.toInt()}", { bpm = (bpm - 1).coerceAtLeast(30.0) }, { bpm = (bpm + 1).coerceAtMost(240.0) })
+            }
+        },
+        confirmButton = { TextButton(onClick = { onRename(title.ifBlank { "無題" }); onRearrange(tuning, root, bpm) }) { Text("並べ直す") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+    )
+}
+
+@Composable
+private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.width(88.dp))
+        TextButton(onClick = onMinus) { Text("－") }
+        Text(value, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(56.dp))
+        TextButton(onClick = onPlus) { Text("＋") }
+    }
+}
