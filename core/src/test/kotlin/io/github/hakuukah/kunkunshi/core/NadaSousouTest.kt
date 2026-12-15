@@ -61,4 +61,13 @@ class NadaSousouTest {
         assertTrue("テンポ ${score.bpm}", score.bpm in 140.0..160.0)
         assertTrue(acc >= 0.85)
     }
+
+    @Test
+    fun rootIsNotShiftedByAFourth() {
+        // 尺を除くと、合 = E でも合 = A でも同じ文字の表に当てはまる。低い音に近い E を選ぶこと
+        val notes = melody().filter { (it.midi - root).toInt() != Tuning.HONCHOSHI.semitoneOf(Symbol.SHAKU) }
+        val score = Transcriber(16000).transcribe(TestSynth.render(notes, bpm, noise = 0.01, seed = 5)).score
+        println("[涙そうそう 尺なし] root=${score.rootMidi}")
+        assertTrue("合の高さ ${score.rootMidi}", score.rootMidi == root)
+    }
 }

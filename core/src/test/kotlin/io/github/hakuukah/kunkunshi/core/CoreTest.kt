@@ -10,7 +10,7 @@ class TuningTest {
     @Test
     fun honchoshiMatchesCommonTable() {
         val t = Tuning.HONCHOSHI
-        val expected = mapOf("合" to 0, "乙" to 2, "老" to 4, "四" to 5, "上" to 7, "中" to 9, "尺" to 11,
+        val expected = mapOf("合" to 0, "乙" to 2, "老" to 4, "四" to 5, "上" to 7, "中" to 9, "尺" to 10, "下尺" to 11,
             "工" to 12, "五" to 14, "六" to 16, "七" to 17, "八" to 19)
         for ((c, s) in expected) assertEquals(c, s, t.semitoneOf(Symbol.fromChar(c)!!))
     }
@@ -66,7 +66,7 @@ class TranscriberTest {
     @Test
     fun transcribesEighthNotesWithDetunedRoot() {
         val seq = listOf("工" to 1.0, "七" to 0.5, "工" to 0.5, "尺" to 1.0, "上" to 1.0, "四" to 0.5, "上" to 0.5,
-            "尺" to 1.0, "工" to 2.0, "五" to 1.0, "工" to 1.0, "尺" to 1.0, "上" to 1.0, "四" to 2.0)
+            "尺" to 1.0, "工" to 2.0, "五" to 1.0, "工" to 1.0, "尺" to 1.0, "上" to 1.0, "四" to 1.0, "合" to 1.0)
         var t = 0.0
         val notes = seq.map { (c, len) ->
             TestSynth.N(50.3 + Tuning.HONCHOSHI.semitoneOf(Symbol.fromChar(c)!!), t, len).also { t += len }

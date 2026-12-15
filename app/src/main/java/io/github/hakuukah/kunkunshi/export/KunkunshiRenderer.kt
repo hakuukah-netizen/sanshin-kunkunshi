@@ -23,7 +23,7 @@ class KunkunshiRenderer(
     val columnWidth: Float get() = cellSize + columnGap
 
     /** 右端の、曲名などを書く欄の幅。 */
-    val headerWidth: Float get() = cellSize * 2.2f
+    val headerWidth: Float get() = cellSize * 2.8f
 
     /** 列の上の番号を書く高さ。 */
     val numberHeight: Float get() = cellSize * 0.55f
@@ -93,7 +93,9 @@ class KunkunshiRenderer(
                             continue
                         }
                         val sym = slot.symbol ?: continue
-                        textPaint.textSize = if (n == 1) cellSize * 0.62f else cellSize * 0.4f
+                        // 「下尺」のような2文字の記号は小さく書く
+                        val base = if (n == 1) cellSize * 0.62f else cellSize * 0.36f
+                        textPaint.textSize = if (sym.char.length > 1) base * 0.6f else base
                         val cy = (sy0 + sy1) / 2 - (textPaint.descent() + textPaint.ascent()) / 2
                         canvas.drawText(sym.char, (x0 + x1) / 2, cy, textPaint)
                     }
@@ -132,7 +134,7 @@ class KunkunshiRenderer(
     private fun drawHeader(canvas: Canvas, score: Score, rightX: Float, topY: Float) {
         val h = height()
         val titleX = rightX - cellSize * 0.6f
-        val subX = rightX - cellSize * 1.55f
+        val subX = rightX - cellSize * 2.0f
         // 曲名（大きく縦書き）
         // 長い曲名は文字を小さくして収める
         headerPaint.textSize = minOf(cellSize * 0.7f, h * 0.95f / (score.title.length.coerceAtLeast(1) * 1.05f))

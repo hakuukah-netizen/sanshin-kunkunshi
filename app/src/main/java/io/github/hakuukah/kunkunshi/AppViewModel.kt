@@ -49,6 +49,8 @@ data class UiState(
     val busyMessage: String? = null,
     val error: String? = null,
     val tuningForNext: Tuning = Tuning.HONCHOSHI,
+    /** 次の聞き取りの合の高さ（MIDI）。null は自動。教本に「八本」などとあればそれを選ぶ。 */
+    val rootForNext: Int? = null,
     val source: InputSource = InputSource.default(),
 )
 
@@ -127,6 +129,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTuningForNext(t: Tuning) = update { it.copy(tuningForNext = t) }
+
+    fun setRootForNext(root: Int?) = update { it.copy(rootForNext = root) }
 
     fun clearError() = update { it.copy(error = null) }
 
@@ -216,7 +220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val result = withContext(Dispatchers.Default) {
             Transcriber(Resampler.ANALYSIS_RATE).transcribe(
                 audio,
-                TranscribeOptions(tuning = _state.value.tuningForNext, title = title),
+                TranscribeOptions(tuning = _state.value.tuningForNext, rootMidi = _state.value.rootForNext, title = title),
                 isCancelled = { job?.isCancelled == true },
             )
         }

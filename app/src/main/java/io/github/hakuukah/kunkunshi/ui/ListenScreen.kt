@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import io.github.hakuukah.kunkunshi.AppViewModel
 import io.github.hakuukah.kunkunshi.InputSource
 import io.github.hakuukah.kunkunshi.UiState
 import io.github.hakuukah.kunkunshi.core.LevelMeter
+import io.github.hakuukah.kunkunshi.core.PitchNames
 import io.github.hakuukah.kunkunshi.core.Tuning
 
 /**
@@ -151,6 +153,26 @@ fun ListenScreen(state: UiState, vm: AppViewModel, onEnterPip: (() -> Unit)?) {
                         )
                     }
                 }
+                Text("調子の高さ（教本の「四本」など）", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val root = state.rootForNext
+                    TextButton(
+                        onClick = { vm.setRootForNext(if (root == null) 55 else if (root <= 45) null else root - 1) },
+                        enabled = !state.listening,
+                    ) { Text("－") }
+                    Text(
+                        if (root == null) "自動で決める" else PitchNames.tuningLabel(root, state.tuningForNext),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    TextButton(
+                        onClick = { vm.setRootForNext(if (root == null) 45 else if (root >= 56) null else root + 1) },
+                        enabled = !state.listening,
+                    ) { Text("＋") }
+                }
+                Text(
+                    "分かっているときは選ぶと、文字が正しくなりやすくなります。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 if (state.listening) {
                     LinearProgressIndicator(
                         progress = { LevelMeter.progress(level.rms) },

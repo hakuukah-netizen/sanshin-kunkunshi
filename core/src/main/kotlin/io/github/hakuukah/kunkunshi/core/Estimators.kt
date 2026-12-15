@@ -32,6 +32,8 @@ object RootEstimator {
         if (offset < -0.5) offset += 1.0
         val semis = tuning.candidatesBySemitone.keys
         val total = notes.sumOf { it.confidence }.coerceAtLeast(1e-9)
+        // 曲のいちばん低いあたりの音（下から5%）。三線の旋律は合の近くまで降りるので、合はこの音に近いはず
+        val low = notes.map { it.midi - offset }.sorted().let { it[(it.size * 0.05).toInt()] }
         var best = RootEstimate(preferredRoot, offset, -1.0)
         var bestScore = Double.NEGATIVE_INFINITY
         for (root in ROOT_RANGE) {
@@ -41,8 +43,11 @@ object RootEstimator {
                 if (s in semis) fit += n.confidence
             }
             val ratio = fit / total
-            // 同点なら、よくある高さ（preferredRoot）に近いほうを選ぶ
-            val score = ratio - abs(root - preferredRoot) * 0.002
+            // 本調子では、合を完全4度ずらしても同じ文字の表に当てはまることが多い（例: 合 = E と A）。
+            // そのときは、低い音が合に近いほうを選ぶ。さらに同点なら、よくある高さ（preferredRoot）に近いほう
+            val gap = low - root
+            val lowPenalty = if (gap >= -1) gap.coerceAtLeast(0.0) * 0.004 else 0.0
+            val score = ratio - lowPenalty - abs(root - preferredRoot) * 0.002
             if (score > bestScore) {
                 bestScore = score
                 best = RootEstimate(root, offset, ratio)

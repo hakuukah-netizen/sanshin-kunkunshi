@@ -71,7 +71,7 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stored?.score?.title ?: "", maxLines = 1) },
+                title = {},
                 navigationIcon = { TextButton(onClick = vm::back) { Text("戻る") } },
                 actions = {
                     TextButton(onClick = vm::playScore) { Text("再生") }

@@ -20,7 +20,9 @@ enum class Symbol(val char: String, val string: SanshinString, val fret: Int) {
     SHI("四", SanshinString.NAKAJIN, 0),
     JOU("上", SanshinString.NAKAJIN, 2),
     CHUU("中", SanshinString.NAKAJIN, 4),
-    SHAKU("尺", SanshinString.NAKAJIN, 6),
+    // 尺は女弦の開放（工）の半音下（本調子・合 = C なら B♭）。半音高いシは下尺
+    SHAKU("尺", SanshinString.NAKAJIN, 5),
+    GESHAKU("下尺", SanshinString.NAKAJIN, 6),
     KOU("工", SanshinString.MEEJIN, 0),
     GO("五", SanshinString.MEEJIN, 2),
     ROKU("六", SanshinString.MEEJIN, 4),
