@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 再生中の音をマイクで聞き取るために使う。音は端末の中で解析し、保存も送信もしない。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 動画アプリなどに切り替えても聞き取りを続けるため（聞き取り中だけ通知を出す） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- スマホの中で鳴っている音を取り込むため（画面キャプチャの許可を使うが、画面は記録しない） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- 小窓の自動切り替え（setAutoEnterEnabled）は聞き取り中だけ MainActivity で有効にしている -->
     <application
+        tools:ignore="PictureInPictureIssue"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -17,12 +26,20 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".audio.ListeningService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

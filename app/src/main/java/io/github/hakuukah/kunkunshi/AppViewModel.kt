@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.hakuukah.kunkunshi.audio.AudioFileDecoder
+import io.github.hakuukah.kunkunshi.audio.ListeningControl
+import io.github.hakuukah.kunkunshi.audio.ListeningService
 import io.github.hakuukah.kunkunshi.audio.MicListener
 import io.github.hakuukah.kunkunshi.audio.TonePlayer
 import io.github.hakuukah.kunkunshi.core.Resampler
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,13 +49,32 @@ data class UiState(
     val busyMessage: String? = null,
     val error: String? = null,
     val tuningForNext: Tuning = Tuning.HONCHOSHI,
+    val source: InputSource = InputSource.default(),
 )
+
+/** 聞き取る音の取り込み方。 */
+enum class InputSource(val label: String) {
+    /** スマホの中で鳴っている音だけ（画面キャプチャの「メディア」と同じ仕組み）。Android 10 以降。 */
+    MEDIA("スマホの中の音"),
+    /** マイク。別の機器で鳴らした音も拾える。 */
+    MIC("マイク"),
+    ;
+
+    companion object {
+        val mediaSupported: Boolean get() = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+        fun default(): InputSource = if (mediaSupported) MEDIA else MIC
+    }
+}
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ScoreStore(app)
     val mic = MicListener(app)
     private val player = TonePlayer(viewModelScope)
     private var workJob: Job? = null
+
+    /** いまの聞き取りの id（通知や小窓の「止める」と結びつける）。 */
+    @Volatile
+    private var session: String? = null
 
     /** 保存は1つずつ、頼まれた順に行う（古い内容で新しい内容を上書きしないため）。 */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -67,6 +89,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refresh()
+        // 通知や小窓の「止める」ボタン
+        viewModelScope.launch {
+            ListeningControl.stopRequested.collect { id -> if (id != null && id == session) mic.stop() }
+        }
     }
 
     private fun update(f: (UiState) -> UiState) = _state.update(f)
@@ -106,12 +132,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- 聞き取り ----
 
-    fun startListening() {
+    fun setSource(s: InputSource) = update { it.copy(source = s) }
+
+    /** マイクで聞き取る。 */
+    fun startListening() = begin(null)
+
+    /** スマホの中の音を聞き取る。画面キャプチャの許可を得たあとに呼ぶ。 */
+    fun startMediaListening(resultCode: Int, data: android.content.Intent) = begin(resultCode to data)
+
+    private fun begin(media: Pair<Int, android.content.Intent>?) {
         if (_state.value.listening || workJob?.isActive == true) return
         update { it.copy(listening = true, error = null) }
+        // 動画アプリに切り替えても聞き取りを続けられるよう、前面にいるうちにサービスを始める
+        val id = runCatching { ListeningService.start(getApplication(), media?.first, media?.second) }.getOrNull()
+        session = id
         workJob = viewModelScope.launch {
             try {
-                val audio = mic.listen()
+                val audio = try {
+                    val projection = if (media == null) null else awaitProjection(id)
+                    mic.listen(projection = projection)
+                } finally {
+                    id?.let { ListeningService.stop(getApplication(), it) }
+                    session = null
+                }
                 update { it.copy(listening = false) }
                 analyze(audio, "聞き取り ${java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.JAPAN).format(java.util.Date())}")
             } catch (e: CancellationException) {
@@ -126,11 +169,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopListening() = mic.stop()
 
+    private suspend fun awaitProjection(id: String?): android.media.projection.MediaProjection {
+        val state = if (id == null) null else kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            ListeningControl.projection.first { it?.session == id }
+        }
+        return (state as? ListeningService.ProjectionState.Ready)?.projection
+            ?: error("スマホの中の音を取り込めませんでした。「マイク」に切り替えて試してください")
+    }
+
     fun showError(message: String) = update { it.copy(error = message) }
 
     private fun cancelWork() {
         workJob?.cancel()
         mic.stop()
+        session?.let { ListeningService.stop(getApplication(), it) }
         update { it.copy(listening = false, busyMessage = null) }
     }
 

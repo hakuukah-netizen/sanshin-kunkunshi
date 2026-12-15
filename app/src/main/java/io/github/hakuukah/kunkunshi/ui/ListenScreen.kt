@@ -1,9 +1,12 @@
 package io.github.hakuukah.kunkunshi.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,12 +18,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,24 +43,64 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.hakuukah.kunkunshi.AppViewModel
+import io.github.hakuukah.kunkunshi.InputSource
 import io.github.hakuukah.kunkunshi.UiState
+import io.github.hakuukah.kunkunshi.core.LevelMeter
 import io.github.hakuukah.kunkunshi.core.Tuning
-import kotlin.math.log10
 
+/**
+ * 聞き取り画面。
+ *
+ * @param onEnterPip 小窓（ピクチャ・イン・ピクチャ）にする。端末が対応していなければ null。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListenScreen(state: UiState, vm: AppViewModel) {
+fun ListenScreen(state: UiState, vm: AppViewModel, onEnterPip: (() -> Unit)?) {
     val context = LocalContext.current
     val level by vm.mic.level.collectAsStateWithLifecycle()
     var denied by remember { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) vm.startListening() else denied = true
+    var notificationAsked by rememberSaveable { mutableStateOf(false) }
+
+    // スマホの中の音: 画面キャプチャの許可（画面は記録せず、音だけを使う）
+    val mediaConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == Activity.RESULT_OK && data != null) vm.startMediaListening(r.resultCode, data)
+    }
+    fun requestMedia() {
+        val mpm = context.getSystemService(MediaProjectionManager::class.java)
+        mediaConsent.launch(mpm.createScreenCaptureIntent())
+    }
+
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+        // 通知は断られても聞き取りはできる。必要なのは録音の許可だけなので、結果ではなく今の状態を見る
+        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
+            if (state.source == InputSource.MEDIA) requestMedia() else vm.startListening()
+        } else {
+            denied = true
+        }
     }
     fun start() {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (granted) vm.startListening() else permission.launch(Manifest.permission.RECORD_AUDIO)
+        val needed = buildList {
+            if (!micGranted) add(Manifest.permission.RECORD_AUDIO)
+            // 通知の許可は、まだ一度も聞いていないときだけ一緒に聞く（断られたら次からは聞かない）
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationAsked &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+                notificationAsked = true
+            }
+        }
+        when {
+            needed.isNotEmpty() -> permissions.launch(needed.toTypedArray())
+            state.source == InputSource.MEDIA -> requestMedia()
+            else -> vm.startListening()
+        }
     }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -63,12 +110,34 @@ fun ListenScreen(state: UiState, vm: AppViewModel) {
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("聞き取る音", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (s in InputSource.entries) {
+                        if (s == InputSource.MEDIA && !InputSource.mediaSupported) continue
+                        FilterChip(
+                            selected = state.source == s,
+                            onClick = { vm.setSource(s) },
+                            label = { Text(s.label) },
+                            enabled = !state.listening,
+                        )
+                    }
+                }
                 Text(
-                    "1. 動画サイトや音楽アプリで、三線の曲を用意します（別の端末やパソコンで再生しても大丈夫です）。\n" +
-                        "2. 調弦を選んで「聞き取り開始」を押します。\n" +
-                        "3. 曲を再生し、スマホのマイクをスピーカーに近づけます。\n" +
-                        "4. 曲が終わったら「止めて工工四にする」を押します。",
+                    if (state.source == InputSource.MEDIA) {
+                        "このスマホで流している曲の音だけを、まわりの雑音なしで取り込みます。\n" +
+                            "1. 「聞き取り開始」を押し、出てくる確認で「開始」を選びます（画面は記録しません）。\n" +
+                            "2. 動画アプリなどに切り替えて曲を再生します。このアプリは小窓で聞き取りを続けます。\n" +
+                            "3. 曲が終わったら、小窓か通知の「止める」を押します。"
+                    } else {
+                        "パソコンやテレビなど、別の機器で流している曲をマイクで聞き取ります。\n" +
+                            "1. 「聞き取り開始」を押します。\n" +
+                            "2. 曲を再生し、スマホをスピーカーに近づけます。\n" +
+                            "3. 曲が終わったら「止めて工工四にする」を押します。"
+                    },
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text("調弦", style = MaterialTheme.typography.titleMedium)
@@ -83,17 +152,27 @@ fun ListenScreen(state: UiState, vm: AppViewModel) {
                     }
                 }
                 if (state.listening) {
-                    val db = if (level.rms <= 0f) -60.0 else 20 * log10(level.rms.toDouble())
                     LinearProgressIndicator(
-                        progress = { ((db + 60) / 60).toFloat().coerceIn(0f, 1f) },
+                        progress = { LevelMeter.progress(level.rms) },
                         modifier = Modifier.fillMaxWidth().height(12.dp),
                     )
-                    val sec = level.elapsedSec.toInt()
-                    Text("聞き取り中 ${sec / 60}:${"%02d".format(sec % 60)}", style = MaterialTheme.typography.headlineSmall)
-                    if (db < -45 && level.elapsedSec > 3) {
-                        Text("音が小さいようです。音量を上げるか、スピーカーに近づけてください。", color = MaterialTheme.colorScheme.error)
+                    Text("聞き取り中 ${LevelMeter.formatElapsed(level.elapsedSec)}", style = MaterialTheme.typography.headlineSmall)
+                    if (LevelMeter.isTooQuiet(level.rms, level.elapsedSec)) {
+                        Text(
+                            if (state.source == InputSource.MEDIA) {
+                                "音が届いていません。曲を再生しているか確かめてください。再生しても音が来ない場合、そのアプリは音の取り込みを許可していません。その場合は「マイク」で聞き取ってください。"
+                            } else {
+                                "音が小さいようです。音量を上げるか、スピーカーに近づけてください。"
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                     Button(onClick = vm::stopListening, modifier = Modifier.fillMaxWidth()) { Text("止めて工工四にする") }
+                    if (onEnterPip != null) {
+                        OutlinedButton(onClick = onEnterPip, modifier = Modifier.fillMaxWidth()) {
+                            Text("小窓にしてほかのアプリを使う")
+                        }
+                    }
                 } else {
                     Button(onClick = { start() }, modifier = Modifier.fillMaxWidth()) { Text("聞き取り開始") }
                 }
@@ -110,8 +189,8 @@ fun ListenScreen(state: UiState, vm: AppViewModel) {
     if (denied) {
         AlertDialog(
             onDismissRequest = { denied = false },
-            title = { Text("マイクが許可されていません") },
-            text = { Text("聞き取りにはマイクが必要です。音は端末の中で解析するだけで、保存も送信もしません。設定画面の「権限」からマイクを許可してください。") },
+            title = { Text("録音が許可されていません") },
+            text = { Text("聞き取りには録音の許可が必要です。音は端末の中で解析するだけで、保存も送信もしません。設定画面の「権限」からマイクを許可してください。") },
             confirmButton = {
                 TextButton(onClick = {
                     denied = false

@@ -177,3 +177,26 @@ class ReviewRegressionTest {
         assertEquals(null, inserted.slotOrNull(0, 1))
     }
 }
+
+/** 聞き取り画面と小窓で共通に使う、音量と時間の表示。 */
+class LevelMeterTest {
+    @Test
+    fun progressMapsDecibelsToZeroToOne() {
+        assertEquals(0f, LevelMeter.progress(0f), 0f)
+        assertEquals(1f, LevelMeter.progress(1f), 0.001f)
+        assertEquals(0.5f, LevelMeter.progress(0.031623f), 0.001f) // -30dB
+    }
+
+    @Test
+    fun quietOnlyAfterThreeSeconds() {
+        assertTrue(!LevelMeter.isTooQuiet(0.001f, 1.0))
+        assertTrue(LevelMeter.isTooQuiet(0.001f, 4.0))
+        assertTrue(!LevelMeter.isTooQuiet(0.1f, 4.0))
+    }
+
+    @Test
+    fun formatsElapsed() {
+        assertEquals("0:05", LevelMeter.formatElapsed(5.9))
+        assertEquals("3:07", LevelMeter.formatElapsed(187.0))
+    }
+}
