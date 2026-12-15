@@ -21,6 +21,8 @@ data class StoredScore(
     val updatedAt: Long = System.currentTimeMillis(),
     val score: Score,
     val notes: List<DetectedNote>,
+    /** 対になる版（詳しい版 ↔ かんたん版）の id。 */
+    val pairId: String? = null,
 )
 
 class ScoreStore(context: Context) {
@@ -69,6 +71,7 @@ class ScoreStore(context: Context) {
             put("format", FORMAT_VERSION)
             put("id", s.id)
             put("updatedAt", s.updatedAt)
+            s.pairId?.let { put("pairId", it) }
             val sc = s.score
             put("title", sc.title)
             put("tuning", sc.tuning.name)
@@ -126,7 +129,8 @@ class ScoreStore(context: Context) {
                 compact = o.optBoolean("compact", false),
                 melody = o.optBoolean("melody", false),
             )
-            return StoredScore(o.getString("id"), o.optLong("updatedAt"), score, notes)
+            val pair = o.optString("pairId").takeIf { it.isNotEmpty() && runCatching { UUID.fromString(it) }.isSuccess }
+            return StoredScore(o.getString("id"), o.optLong("updatedAt"), score, notes, pair)
         }
     }
 }

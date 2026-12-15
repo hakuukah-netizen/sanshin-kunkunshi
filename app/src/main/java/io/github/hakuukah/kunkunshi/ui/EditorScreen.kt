@@ -49,6 +49,7 @@ import io.github.hakuukah.kunkunshi.UiState
 import io.github.hakuukah.kunkunshi.core.PitchNames
 import io.github.hakuukah.kunkunshi.core.SanshinString
 import io.github.hakuukah.kunkunshi.core.Score
+import io.github.hakuukah.kunkunshi.core.Simplifier
 import io.github.hakuukah.kunkunshi.core.Symbol
 import io.github.hakuukah.kunkunshi.core.Tuning
 import io.github.hakuukah.kunkunshi.export.KunkunshiRenderer
@@ -71,7 +72,10 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {},
+                title = {
+                    val simple = stored?.score?.title?.endsWith(Simplifier.SUFFIX) == true
+                    TextButton(onClick = vm::openPair) { Text(if (simple) "→詳しい版" else "→かんたん版") }
+                },
                 navigationIcon = { TextButton(onClick = vm::back) { Text("戻る") } },
                 actions = {
                     TextButton(onClick = vm::playScore) { Text("再生") }
@@ -101,7 +105,12 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
         Overlays(state, vm)
     }
     if (showSettings && stored != null) {
-        SettingsDialog(stored.score, onDismiss = { showSettings = false }, onRename = vm::rename) { t, r, b, c ->
+        SettingsDialog(
+            stored.score,
+            onDismiss = { showSettings = false },
+            onRename = vm::rename,
+            onRemakeSimple = { showSettings = false; vm.remakeSimple() },
+        ) { t, r, b, c ->
             vm.rearrange(t, r, b, c)
             showSettings = false
         }
@@ -173,6 +182,7 @@ private fun SettingsDialog(
     score: Score,
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
+    onRemakeSimple: () -> Unit,
     onRearrange: (Tuning, Int, Double, Boolean) -> Unit,
 ) {
     var title by remember { mutableStateOf(score.title) }
@@ -187,6 +197,9 @@ private fun SettingsDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("曲名") }, singleLine = true)
                 TextButton(onClick = { onRename(title.ifBlank { "無題" }) }) { Text("曲名だけ保存") }
+                if (!score.title.endsWith(Simplifier.SUFFIX)) {
+                    TextButton(onClick = onRemakeSimple) { Text("この譜面からかんたん版を作り直す") }
+                }
                 Text("ここから下を変えて「並べ直す」と、手で直した内容は消えます。", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (t in Tuning.entries) FilterChip(selected = tuning == t, onClick = { tuning = t }, label = { Text(t.label) })

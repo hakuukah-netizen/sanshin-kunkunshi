@@ -13,6 +13,7 @@ import io.github.hakuukah.kunkunshi.core.Score
 import io.github.hakuukah.kunkunshi.core.Slot
 import io.github.hakuukah.kunkunshi.core.Symbol
 import io.github.hakuukah.kunkunshi.core.TranscribeOptions
+import io.github.hakuukah.kunkunshi.core.Simplifier
 import io.github.hakuukah.kunkunshi.core.VocalSeparator
 import io.github.hakuukah.kunkunshi.audio.OnnxVocalModel
 import io.github.hakuukah.kunkunshi.core.Transcriber
@@ -239,7 +240,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update { it.copy(error = "三線の音を見つけられませんでした。音量を上げるか、スピーカーに近づけてもう一度試してください") }
             return
         }
-        val saved = withContext(saveDispatcher) { store.save(StoredScore(score = result.score, notes = result.notes)) }
+        // 詳しい版と、必要な音だけにそぎ落としたかんたん版の両方を保存する（互いに行き来できるよう id を結ぶ）
+        val saved = withContext(saveDispatcher) {
+            val detailed = StoredScore(score = result.score, notes = result.notes)
+            val simple = StoredScore(score = Simplifier.simplify(result.score), notes = result.notes, pairId = detailed.id)
+            store.save(simple)
+            store.save(detailed.copy(pairId = simple.id))
+        }
         player.stop()
         update { it.copy(screen = Screen.Editor(saved.id), current = saved, selected = null) }
         if (melody && separated == null) {
@@ -264,6 +271,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // モデルの読み込み失敗（対応していない端末など）やメモリ不足でも、元の音で続ける
                 null
             }
+        }
+    }
+
+    /** 詳しい版とかんたん版を切り替える。かんたん版がなければ作る。 */
+    fun openPair() {
+        val cur = _state.value.current ?: return
+        viewModelScope.launch {
+            val pair = withContext(saveDispatcher) { cur.pairId?.let { store.get(it) } }
+            if (pair != null) {
+                update { it.copy(screen = Screen.Editor(pair.id), current = pair, selected = null) }
+            } else if (!cur.score.title.endsWith(Simplifier.SUFFIX)) {
+                remakeSimple()
+            }
+        }
+    }
+
+    /** 今の詳しい版（手で直した内容も含む）から、かんたん版を作り直して開く。 */
+    fun remakeSimple() {
+        val cur = _state.value.current ?: return
+        if (cur.score.title.endsWith(Simplifier.SUFFIX)) return
+        viewModelScope.launch {
+            val simple = withContext(saveDispatcher) {
+                val existing = cur.pairId?.let { store.get(it) }
+                val s = store.save(
+                    StoredScore(
+                        id = existing?.id ?: java.util.UUID.randomUUID().toString(),
+                        score = Simplifier.simplify(cur.score),
+                        notes = cur.notes,
+                        pairId = cur.id,
+                    ),
+                )
+                if (cur.pairId != s.id) store.save(cur.copy(pairId = s.id))
+                s
+            }
+            update { it.copy(screen = Screen.Editor(simple.id), current = simple, selected = null) }
         }
     }
 
@@ -334,7 +376,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val opts = TranscribeOptions(tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title, compact, cur.score.melody)
         viewModelScope.launch {
             val t = withContext(Dispatchers.Default) { Transcriber.arrange(cur.notes, opts, cur.score.durationSec) }
-            edit { t.score }
+            // かんたん版を並べ直したときは、並べ直した結果をもう一度そぎ落とす
+            val simple = cur.score.title.endsWith(Simplifier.SUFFIX)
+            edit { if (simple) Simplifier.simplify(t.score) else t.score }
             update { it.copy(selected = null) }
         }
     }
