@@ -27,26 +27,43 @@ class ScoreStore(context: Context) {
     private val dir = File(context.filesDir, "scores").apply { mkdirs() }
 
     fun list(): List<StoredScore> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
-        .mapNotNull { runCatching { decode(JSONObject(it.readText())) }.getOrNull() }
+        .mapNotNull { read(it) }
         .sortedByDescending { it.updatedAt }
 
-    fun get(id: String): StoredScore? = File(dir, "$id.json").takeIf { it.exists() }
-        ?.let { runCatching { decode(JSONObject(it.readText())) }.getOrNull() }
+    fun get(id: String): StoredScore? = fileFor(id)?.takeIf { it.exists() }?.let { read(it) }
 
+    /** 書き込みは1つずつ。一時ファイルに書いてから置き換えるので、途中で落ちても元のファイルは壊れない。 */
+    @Synchronized
     fun save(s: StoredScore): StoredScore {
+        val target = fileFor(s.id) ?: error("不正な id")
         val saved = s.copy(updatedAt = System.currentTimeMillis())
-        val tmp = File(dir, "${s.id}.json.tmp")
+        val tmp = File(dir, "${s.id}.${System.nanoTime()}.tmp")
         tmp.writeText(encode(saved).toString())
-        tmp.renameTo(File(dir, "${s.id}.json"))
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            error("保存できませんでした")
+        }
         return saved
     }
 
+    @Synchronized
     fun delete(id: String) {
-        File(dir, "$id.json").delete()
+        fileFor(id)?.delete()
+    }
+
+    /** id は UUID だけを受け付ける（保存先フォルダの外を指せないようにする）。 */
+    private fun fileFor(id: String): File? =
+        if (runCatching { UUID.fromString(id) }.isSuccess) File(dir, "$id.json") else null
+
+    private fun read(f: File): StoredScore? {
+        if (f.length() > MAX_FILE_BYTES) return null
+        return runCatching { decode(JSONObject(f.readText())) }.getOrNull()
+            ?.takeIf { fileFor(it.id)?.name == f.name }
     }
 
     companion object {
         const val FORMAT_VERSION = 1
+        private const val MAX_FILE_BYTES = 5L * 1024 * 1024
 
         fun encode(s: StoredScore): JSONObject = JSONObject().apply {
             put("format", FORMAT_VERSION)

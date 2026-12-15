@@ -87,9 +87,13 @@ data class Transcription(
  * 音声はこの関数の中だけで使い、どこにも保存しない。
  */
 class Transcriber(private val sampleRate: Int) {
-    fun transcribe(samples: FloatArray, options: TranscribeOptions = TranscribeOptions()): Transcription {
+    fun transcribe(
+        samples: FloatArray,
+        options: TranscribeOptions = TranscribeOptions(),
+        isCancelled: () -> Boolean = { false },
+    ): Transcription {
         val normalized = normalize(samples)
-        val frames = PitchDetector(sampleRate).analyze(normalized)
+        val frames = PitchDetector(sampleRate).analyze(normalized, isCancelled)
         val notes = NoteSegmenter().segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE }
         return arrange(notes, options, samples.size.toDouble() / sampleRate)
     }
@@ -102,11 +106,13 @@ class Transcriber(private val sampleRate: Int) {
         fun arrange(notes: List<DetectedNote>, options: TranscribeOptions, durationSec: Double): Transcription {
             val auto = RootEstimator.estimate(notes, options.tuning)
             val root = options.rootMidi?.let { auto.copy(rootMidi = it) } ?: auto
-            val autoTempo = TempoEstimator.estimate(notes)
-            val tempo = TempoEstimate(
-                options.bpm ?: autoTempo.bpm,
-                options.firstBeatSec ?: autoTempo.firstBeatSec,
-            )
+            // テンポを指定されたときは推定しない（並べ直しを速くするため）
+            val tempo = if (options.bpm != null && options.firstBeatSec != null) {
+                TempoEstimate(options.bpm, options.firstBeatSec)
+            } else {
+                val auto = TempoEstimator.estimate(notes, fixedBpm = options.bpm)
+                TempoEstimate(options.bpm ?: auto.bpm, options.firstBeatSec ?: auto.firstBeatSec)
+            }
             val mapper = SymbolMapper(options.tuning, root.rootMidi, root.centsOffset)
             val cells = Quantizer.quantize(notes, mapper, tempo.bpm, tempo.firstBeatSec)
             val score = Score(
@@ -121,11 +127,19 @@ class Transcriber(private val sampleRate: Int) {
             return Transcription(notes, root, tempo, score)
         }
 
+        /**
+         * 音量をそろえる。最大値ではなく「大きめの部分の音量（上位5%）」を基準にするので、
+         * マイクに触れたときのクリック音が1つあっても全体が小さくならない。
+         */
         fun normalize(x: FloatArray): FloatArray {
-            var peak = 0f
-            for (v in x) peak = maxOf(peak, abs(v))
-            if (peak < 1e-6f) return x.copyOf()
-            val g = 0.9f / peak
+            val block = 1024
+            val n = x.size / block
+            if (n == 0) return x.copyOf()
+            val levels = DoubleArray(n) { PitchDetector.rms(x, it * block, block) }
+            levels.sort()
+            val ref = levels[(n * 0.95).toInt().coerceAtMost(n - 1)]
+            if (ref < 1e-6) return x.copyOf()
+            val g = (0.25 / ref).toFloat()
             return FloatArray(x.size) { x[it] * g }
         }
     }

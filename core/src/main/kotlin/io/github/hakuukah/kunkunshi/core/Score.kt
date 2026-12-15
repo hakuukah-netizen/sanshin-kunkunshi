@@ -42,6 +42,8 @@ data class Score(
     val symbolCount: Int get() = cells.sumOf { c -> c.slots.count { it.symbol != null } }
     val needsCheckCount: Int get() = cells.sumOf { c -> c.slots.count { it.needsCheck } }
 
+    fun slotOrNull(cellIndex: Int, slotIndex: Int): Slot? = cells.getOrNull(cellIndex)?.slots?.getOrNull(slotIndex)
+
     fun replaceSlot(cellIndex: Int, slotIndex: Int, slot: Slot): Score {
         val cell = cells[cellIndex]
         val newSlots = cell.slots.toMutableList().also { it[slotIndex] = slot }

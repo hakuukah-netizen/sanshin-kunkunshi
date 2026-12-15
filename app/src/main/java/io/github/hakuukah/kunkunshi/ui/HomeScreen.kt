@@ -79,7 +79,7 @@ fun HomeScreen(state: UiState, vm: AppViewModel) {
                                     Text(s.score.title, style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         "${s.score.tuning.label}・合 ${PitchNames.name(s.score.rootMidi)}・${s.score.cells.size} 拍・" +
-                                            SimpleDateFormat("M/d HH:mm").format(Date(s.updatedAt)),
+                                            SimpleDateFormat("M/d HH:mm", java.util.Locale.JAPAN).format(Date(s.updatedAt)),
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }

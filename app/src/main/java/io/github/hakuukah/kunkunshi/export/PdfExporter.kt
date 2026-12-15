@@ -15,16 +15,18 @@ object PdfExporter {
     private const val PAGE_H = 842
     private const val MARGIN = 40f
 
-    fun export(context: Context, score: Score): File {
+    /** 曲名はファイル名に使わない（長い曲名や記号でファイルを作れなくなるため）。 */
+    fun export(context: Context, score: Score, id: String): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val safe = score.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "kunkunshi" }
-        val file = File(dir, "$safe.pdf")
+        dir.listFiles()?.forEach { it.delete() }
+        val file = File(dir, "kunkunshi-${id.take(8)}.pdf")
         val headerH = 56f
         val cellSize = (PAGE_H - 2 * MARGIN - headerH) / 12f
         val r = KunkunshiRenderer(cellSize)
         val perPage = ((PAGE_W - 2 * MARGIN) / r.columnWidth).toInt().coerceAtLeast(1)
         val totalCols = r.columnCount(score.cells.size).coerceAtLeast(1)
         val doc = PdfDocument()
+        try {
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 18f; color = Color.BLACK; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
@@ -46,7 +48,9 @@ object PdfExporter {
             pageNo++
         }
         file.outputStream().use { doc.writeTo(it) }
-        doc.close()
+        } finally {
+            doc.close()
+        }
         return file
     }
 }

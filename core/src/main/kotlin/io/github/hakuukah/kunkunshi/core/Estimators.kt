@@ -59,20 +59,27 @@ object TempoEstimator {
      * 音の出だしが「拍か半拍」に最もよく乗るテンポと拍の位置を探す。
      * 速いテンポほど細かい格子になり当てはまりやすいので、民謡でよくある 100 前後を少し優先する。
      */
-    fun estimate(notes: List<DetectedNote>, minBpm: Double = 50.0, maxBpm: Double = 200.0): TempoEstimate {
-        if (notes.size < 4) return TempoEstimate(100.0, notes.firstOrNull()?.startSec ?: 0.0)
+    fun estimate(
+        notes: List<DetectedNote>,
+        minBpm: Double = 50.0,
+        maxBpm: Double = 200.0,
+        fixedBpm: Double? = null,
+    ): TempoEstimate {
+        if (notes.size < 4) return TempoEstimate(fixedBpm ?: 100.0, notes.firstOrNull()?.startSec ?: 0.0)
         val onsets = notes.map { it.startSec }
         val weights = notes.map { 0.3 + it.confidence }
         val sigma = 0.025
         var best = TempoEstimate(100.0, onsets.first())
         var bestScore = Double.NEGATIVE_INFINITY
-        var bpm = minBpm
-        while (bpm <= maxBpm) {
+        var bpm = fixedBpm ?: minBpm
+        val last = fixedBpm ?: maxBpm
+        while (bpm <= last) {
             val beat = 60.0 / bpm
             val grid = beat / 2
-            val phases = 24
+            // 拍の頭は1拍ぶんの範囲で探す（半拍だけだと弱起の曲で表裏を取り違える）
+            val phases = 48
             for (p in 0 until phases) {
-                val phase = onsets.first() + grid * p / phases
+                val phase = onsets.first() + beat * p / phases
                 var fit = 0.0
                 var onBeat = 0.0
                 for (i in onsets.indices) {
@@ -92,10 +99,10 @@ object TempoEstimator {
             }
             bpm += 0.5
         }
-        // 拍の頭を最初の音より前に戻す
+        // 拍の頭を、最初の音を含む拍の頭まで戻す（それより前の無音にはマスを作らない）
         val beat = 60.0 / best.bpm
         var first = best.firstBeatSec
-        while (first - beat >= -beat / 4 && first - beat >= 0) first -= beat
+        while (first - onsets.first() > beat / 4) first -= beat
         return TempoEstimate(best.bpm, first)
     }
 }

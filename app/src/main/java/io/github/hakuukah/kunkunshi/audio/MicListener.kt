@@ -37,19 +37,27 @@ class MicListener(private val context: Context) {
     @SuppressLint("MissingPermission")
     suspend fun listen(maxSec: Int = MAX_SEC): FloatArray = withContext(Dispatchers.IO) {
         stopRequested = false
+        _level.value = Level(0f, 0.0)
         val rate = Resampler.ANALYSIS_RATE
         val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val bufSize = maxOf(minBuf, rate / 5 * 2)
         val record = AudioRecord(audioSource(), rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize)
-        check(record.state == AudioRecord.STATE_INITIALIZED) { "マイクを開けませんでした" }
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            error("マイクを開けませんでした")
+        }
         val chunks = ArrayList<ShortArray>()
         var total = 0
         val buf = ShortArray(rate / 10)
         try {
             record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "マイクを使えませんでした。ほかのアプリがマイクを使っていないか確かめてください"
+            }
             while (coroutineContext.isActive && !stopRequested && total < maxSec * rate) {
                 val n = record.read(buf, 0, buf.size)
-                if (n <= 0) continue
+                if (n < 0) error("マイクの読み取りが止まりました（$n）")
+                if (n == 0) continue
                 chunks += buf.copyOf(n)
                 total += n
                 var s = 0.0
@@ -57,7 +65,7 @@ class MicListener(private val context: Context) {
                 _level.value = Level(sqrt(s / n).toFloat(), total.toDouble() / rate)
             }
         } finally {
-            record.stop()
+            runCatching { record.stop() }
             record.release()
         }
         val out = FloatArray(total)

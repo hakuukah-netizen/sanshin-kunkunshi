@@ -21,7 +21,7 @@ class PitchDetector(
     private val threshold: Double = 0.15,
     private val silenceRms: Double = 0.01,
 ) {
-    fun analyze(samples: FloatArray): List<Frame> {
+    fun analyze(samples: FloatArray, isCancelled: () -> Boolean = { false }): List<Frame> {
         val frames = ArrayList<Frame>()
         if (samples.size < windowSize) return frames
         val maxTau = minOf(windowSize / 2, (sampleRate / minHz).toInt())
@@ -29,6 +29,7 @@ class PitchDetector(
         val diff = DoubleArray(maxTau + 1)
         var start = 0
         while (start + windowSize <= samples.size) {
+            if ((frames.size and 255) == 0 && isCancelled()) throw java.util.concurrent.CancellationException()
             val time = (start + windowSize / 2).toDouble() / sampleRate
             val rms = rms(samples, start, windowSize)
             if (rms < silenceRms) {

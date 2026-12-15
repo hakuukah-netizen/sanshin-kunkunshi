@@ -112,3 +112,68 @@ class ResamplerTest {
         assertTrue(frames.all { abs(it - PitchDetector.hzToMidi(330.0)) < 0.15 })
     }
 }
+
+/** ECC kotlin-reviewer の指摘から追加したテスト。 */
+class ReviewRegressionTest {
+    private val rate = 16000
+
+    private fun melody(start: Double = 0.0): List<TestSynth.N> {
+        val seq = listOf("工", "七", "工", "尺", "上", "四", "上", "尺", "工", "五", "工", "尺", "上", "四", "合", "四")
+        return seq.mapIndexed { i, c -> TestSynth.N(48.0 + Tuning.HONCHOSHI.semitoneOf(Symbol.fromChar(c)!!), start + i, 1.0) }
+    }
+
+    /** 録音の最初に長い無音があっても、先頭に空のマスが何十個も並ばない。 */
+    @Test
+    fun leadingSilenceDoesNotAddManyEmptyCells() {
+        val audio = TestSynth.render(melody(), bpm = 100.0, sampleRate = rate, leadSec = 8.0)
+        val score = Transcriber(rate).transcribe(audio).score
+        val leadingEmpty = score.cells.takeWhile { it.isEmpty }.size
+        assertTrue("先頭の空マス $leadingEmpty", leadingEmpty <= 1)
+    }
+
+    /** 弱起（半拍前から始まる曲）でも、拍の頭を表拍の音に合わせる。 */
+    @Test
+    fun pickupNoteKeepsDownbeatsOnBeat() {
+        val notes = listOf(TestSynth.N(48.0 + 12, 0.0, 0.5)) + melody(start = 0.5)
+        val audio = TestSynth.render(notes, bpm = 100.0, sampleRate = rate)
+        val score = Transcriber(rate).transcribe(audio, TranscribeOptions(bpm = 100.0)).score
+        // 弱起の1音のあとは、各音がマスの最初の枠（表拍）に入る
+        val onBeat = score.cells.drop(1).count { it.slots.size == 1 && it.slots[0].symbol != null }
+        assertTrue("表拍に入った音 $onBeat / 16, ${score.cells.map { c -> c.slots.map { it.symbol?.char } }}", onBeat >= 14)
+    }
+
+    /** 大きなクリック音が1つあっても、三線の音を見失わない。 */
+    @Test
+    fun loudClickDoesNotHideNotes() {
+        val audio = TestSynth.render(melody(), bpm = 100.0, sampleRate = rate)
+        for (i in 0 until 40) audio[rate / 4 + i] = if (i % 2 == 0) 1f else -1f
+        for (i in audio.indices) audio[i] *= 0.05f
+        audio[rate / 4] = 1f
+        val result = Transcriber(rate).transcribe(audio)
+        assertTrue("検出数 ${result.notes.size}", result.notes.size >= 14)
+    }
+
+    @Test
+    fun arrangeWithGivenBpmKeepsIt() {
+        val audio = TestSynth.render(melody(), bpm = 100.0, sampleRate = rate)
+        val t = Transcriber(rate).transcribe(audio)
+        val again = Transcriber.arrange(t.notes, TranscribeOptions(bpm = 50.0, firstBeatSec = t.tempo.firstBeatSec), 10.0)
+        assertEquals(50.0, again.score.bpm, 0.0)
+        assertTrue(again.score.cells.size < t.score.cells.size)
+    }
+
+    @Test(expected = java.util.concurrent.CancellationException::class)
+    fun transcribeCanBeCancelled() {
+        val audio = TestSynth.render(melody(), bpm = 100.0, sampleRate = rate)
+        Transcriber(rate).transcribe(audio, isCancelled = { true })
+    }
+
+    @Test
+    fun insertCellThenEditFirstSlotIsSafe() {
+        val s = Score("t", Tuning.HONCHOSHI, 48, 100.0, 0.0, listOf(Cell(listOf(Slot(Symbol.KOU), Slot(Symbol.GO)))))
+        val inserted = s.insertCell(0)
+        assertEquals(2, inserted.cells.size)
+        assertEquals(1, inserted.cells[0].slots.size)
+        assertEquals(null, inserted.slotOrNull(0, 1))
+    }
+}

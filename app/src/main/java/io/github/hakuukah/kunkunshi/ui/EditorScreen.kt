@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,7 +52,6 @@ import io.github.hakuukah.kunkunshi.core.Score
 import io.github.hakuukah.kunkunshi.core.Symbol
 import io.github.hakuukah.kunkunshi.core.Tuning
 import io.github.hakuukah.kunkunshi.export.KunkunshiRenderer
-import io.github.hakuukah.kunkunshi.export.PdfExporter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +59,15 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
     val stored = state.current
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        vm.pdfReady.collect { file ->
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val send = Intent(Intent.ACTION_SEND).setType("application/pdf")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(send, "PDF を共有"))
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -68,15 +77,7 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
                     TextButton(onClick = vm::playScore) { Text("再生") }
                     TextButton(onClick = vm::stopPlayback) { Text("停止") }
                     TextButton(onClick = { showSettings = true }) { Text("設定") }
-                    TextButton(onClick = {
-                        val s = stored?.score ?: return@TextButton
-                        val file = PdfExporter.export(context, s)
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-                        val send = Intent(Intent.ACTION_SEND).setType("application/pdf")
-                            .putExtra(Intent.EXTRA_STREAM, uri)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        context.startActivity(Intent.createChooser(send, "PDF を共有"))
-                    }) { Text("PDF") }
+                    TextButton(onClick = vm::exportPdf) { Text("PDF") }
                 },
             )
         },
@@ -98,6 +99,7 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
             }
             Palette(state, vm)
         }
+        Overlays(state, vm)
     }
     if (showSettings && stored != null) {
         SettingsDialog(stored.score, onDismiss = { showSettings = false }, onRename = vm::rename) { t, r, b ->
@@ -115,13 +117,15 @@ private fun KunkunshiGrid(score: Score, selected: Pair<Int, Int>?, onSelect: (Pa
     val columns = maxOf(1, renderer.columnCount(score.cells.size))
     val widthPx = columns * renderer.columnWidth
     val current by rememberUpdatedState(score)
+    val select by rememberUpdatedState(onSelect)
     // 工工四は右から左へ読むので、最初は右端を表示する
     Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState(), reverseScrolling = true).padding(8.dp)) {
         Canvas(
             Modifier
                 .size(with(density) { widthPx.toDp() }, with(density) { renderer.height().toDp() + 2.dp })
                 .pointerInput(renderer) {
-                    detectTapGestures { o -> onSelect(renderer.hitTest(current, widthPx, 0f, o.x, o.y)) }
+                    // 列の数が変わっても右端がずれないよう、その時点の幅を使う
+                    detectTapGestures { o -> select(renderer.hitTest(current, size.width.toFloat(), 0f, o.x, o.y)) }
                 },
         ) {
             drawIntoCanvas { renderer.draw(it.nativeCanvas, score, size.width, 0f, selected = selected) }

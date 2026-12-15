@@ -4,30 +4,40 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import io.github.hakuukah.kunkunshi.core.Score
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** 工工四の音を合成して鳴らす。直した譜面が合っているか、耳で確かめるために使う。 */
-class TonePlayer {
+/**
+ * 工工四の音を合成して鳴らす。直した譜面が合っているか、耳で確かめるために使う。
+ *
+ * 再生は常に1つだけ。新しく鳴らすと前の再生は止まる。合成は少しずつ行い、メインスレッドでは計算しない。
+ */
+class TonePlayer(private val scope: CoroutineScope) {
     private val rate = 22050
 
-    @Volatile
-    private var track: AudioTrack? = null
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val audioDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private var job: Job? = null
 
     fun stop() {
-        track?.let { runCatching { it.pause(); it.flush(); it.release() } }
-        track = null
+        job?.cancel()
+        job = null
     }
 
     /** 1音だけ鳴らす。 */
-    suspend fun playNote(midi: Int, sec: Double = 0.6) = play(render(listOf(0.0 to midi), sec))
+    fun playNote(midi: Int) = start(listOf(0.0 to midi), 0.6)
 
     /** 譜面を通しで鳴らす。空欄のマスは前の音をのばす。 */
-    suspend fun playScore(score: Score) {
+    fun playScore(score: Score) {
         val beat = 60.0 / score.bpm
         val events = ArrayList<Pair<Double, Int>>()
         for ((i, cell) in score.cells.withIndex()) {
@@ -37,39 +47,75 @@ class TonePlayer {
                 events += (i + s.toDouble() / n) * beat to score.rootMidi + score.tuning.semitoneOf(sym)
             }
         }
-        if (events.isNotEmpty()) play(render(events, score.cells.size * beat + 1.0))
+        if (events.isNotEmpty()) start(events, score.cells.size * beat + 1.0)
     }
 
-    private fun render(events: List<Pair<Double, Int>>, totalSec: Double): ShortArray {
-        val out = FloatArray((totalSec * rate).toInt())
-        for ((k, e) in events.withIndex()) {
-            val (t0, midi) = e
-            val hz = 440.0 * 2.0.pow((midi - 69) / 12.0)
-            val start = (t0 * rate).toInt()
-            val end = if (k + 1 < events.size) (events[k + 1].first * rate).toInt() + rate / 20 else out.size
-            for (i in start until minOf(end, out.size)) {
-                val t = (i - start).toDouble() / rate
-                var v = 0.0
-                for (h in 1..5) v += exp(-t * (2.0 + h)) / h * sin(2 * PI * hz * h * t)
-                out[i] += (v * 0.35 * minOf(1.0, t / 0.004)).toFloat()
-            }
+    private fun start(events: List<Pair<Double, Int>>, totalSec: Double) {
+        val previous = job
+        job = scope.launch(audioDispatcher) {
+            previous?.cancelAndJoinQuietly()
+            stream(events, totalSec)
         }
-        return ShortArray(out.size) { (out[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
     }
 
-    private suspend fun play(pcm: ShortArray) = withContext(Dispatchers.IO) {
-        stop()
-        val t = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-            .setAudioFormat(
-                AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
-            )
-            .setBufferSizeInBytes(pcm.size * 2)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-        t.write(pcm, 0, pcm.size)
-        track = t
-        t.play()
+    private suspend fun Job.cancelAndJoinQuietly() {
+        cancel()
+        join()
+    }
+
+    private suspend fun stream(events: List<Pair<Double, Int>>, totalSec: Double) {
+        val chunk = rate / 4
+        val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val track = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+                .setAudioFormat(
+                    AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                )
+                .setBufferSizeInBytes(maxOf(minBuf, chunk * 2 * 2))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+        }.getOrNull() ?: return
+        try {
+            track.play()
+            val total = (totalSec * rate).toInt()
+            val buf = ShortArray(chunk)
+            var pos = 0
+            var first = 0
+            while (pos < total) {
+                coroutineContext.ensureActive()
+                val n = minOf(chunk, total - pos)
+                // まだ鳴り終わらない音だけを見る
+                while (first < events.size && nextStart(events, first) * rate < pos - rate * 3) first++
+                for (i in 0 until n) {
+                    var v = 0.0
+                    val p = pos + i
+                    var k = first
+                    while (k < events.size && events[k].first * rate <= p) {
+                        val endSample = nextStart(events, k) * rate + rate / 20
+                        if (p < endSample) v += voice(events[k].second, (p - events[k].first * rate) / rate)
+                        k++
+                    }
+                    buf[i] = (v.coerceIn(-1.0, 1.0) * 32767).toInt().toShort()
+                }
+                track.write(buf, 0, n)
+                pos += n
+            }
+        } finally {
+            runCatching { track.pause(); track.flush() }
+            track.release()
+        }
+    }
+
+    private fun nextStart(events: List<Pair<Double, Int>>, k: Int): Double =
+        if (k + 1 < events.size) events[k + 1].first else Double.MAX_VALUE / 4
+
+    private fun voice(midi: Int, t: Double): Double {
+        if (t > 3.0) return 0.0
+        val hz = 440.0 * 2.0.pow((midi - 69) / 12.0)
+        var v = 0.0
+        for (h in 1..5) v += exp(-t * (2.0 + h)) / h * sin(2 * PI * hz * h * t)
+        return v * 0.35 * minOf(1.0, t / 0.004)
     }
 }
