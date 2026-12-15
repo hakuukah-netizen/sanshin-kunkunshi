@@ -7,3 +7,10 @@
 - 動画サイトからのダウンロードや、動画サイトの API は使いません。
 
 詳しくは [docs/DESIGN.md](docs/DESIGN.md)（設計）と [docs/DEVLOG.md](docs/DEVLOG.md)（作った記録）を見てください。
+
+## 開発のしかた
+
+- テスト: `./gradlew :core:test`
+- ビルド: `./gradlew :app:assembleDebug`（APK は `app/build/outputs/apk/debug/`）
+- このリポジトリには ECC（Everything Claude Code）のエージェントとスキルを取り込んでいます（[.claude/ECC.md](.claude/ECC.md)）。
+- プライバシーポリシー: [docs/PRIVACY.md](docs/PRIVACY.md)

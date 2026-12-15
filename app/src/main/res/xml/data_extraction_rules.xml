@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- バックアップと機種変更で引き継ぐのは、保存した工工四（scores/）だけ。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="scores/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="scores/" />
+    </device-transfer>
+</data-extraction-rules>
