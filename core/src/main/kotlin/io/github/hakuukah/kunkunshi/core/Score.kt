@@ -49,7 +49,7 @@ data class Score(
     /** 解析した元の音の長さ（秒）。 */
     val durationSec: Double = 0.0,
     /** のばしの空白を省いて詰めた並びかどうか（詰めるとリズムは分からなくなる）。 */
-    val compact: Boolean = true,
+    val compact: Boolean = false,
 ) {
     val symbolCount: Int get() = cells.sumOf { c -> c.slots.count { it.symbol != null } }
     val needsCheckCount: Int get() = cells.sumOf { c -> c.slots.count { it.needsCheck } }

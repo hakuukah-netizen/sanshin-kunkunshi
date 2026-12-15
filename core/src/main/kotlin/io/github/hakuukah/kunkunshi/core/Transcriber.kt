@@ -39,7 +39,8 @@ class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, privat
  * 音を拍の格子（1拍 = 1マス、半拍まで）に並べる。
  *
  * 音のないマスは2種類ある。前の音が鳴り続けている「のばし」（空白）と、音が止まっている「休み」（○）。
- * [compact] のときは、のばしの空白を省き、続く休みは ○ 1つにまとめる（よく見る工工四の書き方）。
+ * 通常は教本と同じく、弾かない拍を ○ にする（1マス = 1拍のリズムが残る）。
+ * [compact] のときは、のばしの拍を省き、音が止まっている拍だけ ○ にする（リズムは分からなくなる）。
  */
 object Quantizer {
     /** これより（半音単位で）外れた音は、三線の音ではないとみなす。 */
@@ -51,7 +52,7 @@ object Quantizer {
         bpm: Double,
         firstBeatSec: Double,
         lowConfidence: Double = 0.45,
-        compact: Boolean = true,
+        compact: Boolean = false,
     ): List<Cell> {
         if (notes.isEmpty()) return listOf(Cell.EMPTY)
         val half = 60.0 / bpm / 2
@@ -70,7 +71,7 @@ object Quantizer {
             if (n == null) return Slot(null)
             val m = mapper.map(n.midi, previous)
             // 三線で出せる高さから大きく外れた音（ベースや雑音）は書かない
-            if (m.deviation > MAX_DEVIATION) return Slot(null)
+            if (m.deviation > MAX_DEVIATION) return Slot.REST
             previous = m.symbol
             val check = !m.exact || n.confidence < lowConfidence || m.deviation > 0.35
             return Slot(m.symbol, n.confidence, check, n.startSec)
@@ -81,17 +82,18 @@ object Quantizer {
             val on = byHalf[2 * b]
             val off = byHalf[2 * b + 1]
             if (on == null && off == null) {
-                // 拍のまん中で鳴っている音がなければ休み
+                if (!compact) {
+                    // 弾かない拍は ○（教本と同じ書き方。のばしも休みも ○）
+                    cells += Cell(listOf(Slot.REST))
+                    continue
+                }
+                // 詰めるときは、のばしは省き、音が止まっている拍だけ ○（続く休みは1つ）
                 val mid = firstBeatSec + (b + 0.5) * beat
                 val sounding = ends.any { (s, e) -> s < mid && e > mid }
-                if (sounding) {
-                    if (!compact) cells += Cell.EMPTY
-                } else if (!compact || cells.lastOrNull()?.slots?.singleOrNull()?.rest != true) {
-                    cells += Cell(listOf(Slot.REST))
-                }
+                if (!sounding && cells.lastOrNull()?.slots?.singleOrNull()?.rest != true) cells += Cell(listOf(Slot.REST))
                 continue
             }
-            val first = if (on == null) Slot(null) else slotFor(on)
+            val first = if (on == null) Slot.REST else slotFor(on)
             cells += if (off == null) Cell(listOf(first)) else Cell(listOf(first, slotFor(off)))
         }
         return cells.ifEmpty { listOf(Cell.EMPTY) }
@@ -105,7 +107,7 @@ data class TranscribeOptions(
     val bpm: Double? = null,
     val firstBeatSec: Double? = null,
     val title: String = "無題",
-    val compact: Boolean = true,
+    val compact: Boolean = false,
 )
 
 /** 途中経過も含めた解析結果。修正画面で調弦やテンポを変えたときに音の検出からやり直さずに済む。 */
