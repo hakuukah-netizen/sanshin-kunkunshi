@@ -89,8 +89,7 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
         val score = stored.score
         Column(Modifier.padding(pad).fillMaxSize()) {
             Text(
-                "${score.tuning.label}　合 = ${PitchNames.name(score.rootMidi)}　♩= ${score.bpm.toInt()}　" +
-                    "要確認 ${score.needsCheckCount} 音（赤いマス）",
+                "右の列から、上から下へ読みます（列の上の番号の順）。要確認 ${score.needsCheckCount} 音（赤いマス）",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
@@ -102,8 +101,8 @@ fun EditorScreen(state: UiState, vm: AppViewModel) {
         Overlays(state, vm)
     }
     if (showSettings && stored != null) {
-        SettingsDialog(stored.score, onDismiss = { showSettings = false }, onRename = vm::rename) { t, r, b ->
-            vm.rearrange(t, r, b)
+        SettingsDialog(stored.score, onDismiss = { showSettings = false }, onRename = vm::rename) { t, r, b, c ->
+            vm.rearrange(t, r, b, c)
             showSettings = false
         }
     }
@@ -115,20 +114,22 @@ private fun KunkunshiGrid(score: Score, selected: Pair<Int, Int>?, onSelect: (Pa
     val cellPx = with(density) { 46.dp.toPx() }
     val renderer = remember(cellPx) { KunkunshiRenderer(cellPx) }
     val columns = maxOf(1, renderer.columnCount(score.cells.size))
-    val widthPx = columns * renderer.columnWidth
+    val widthPx = columns * renderer.columnWidth + renderer.headerWidth
     val current by rememberUpdatedState(score)
     val select by rememberUpdatedState(onSelect)
     // 工工四は右から左へ読むので、最初は右端を表示する
     Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState(), reverseScrolling = true).padding(8.dp)) {
         Canvas(
             Modifier
-                .size(with(density) { widthPx.toDp() }, with(density) { renderer.height().toDp() + 2.dp })
+                .size(with(density) { widthPx.toDp() }, with(density) { renderer.totalHeight().toDp() + 2.dp })
                 .pointerInput(renderer) {
                     // 列の数が変わっても右端がずれないよう、その時点の幅を使う
-                    detectTapGestures { o -> select(renderer.hitTest(current, size.width.toFloat(), 0f, o.x, o.y)) }
+                    detectTapGestures { o ->
+                        select(renderer.hitTest(current, size.width - renderer.headerWidth, renderer.numberHeight, o.x, o.y))
+                    }
                 },
         ) {
-            drawIntoCanvas { renderer.draw(it.nativeCanvas, score, size.width, 0f, selected = selected) }
+            drawIntoCanvas { renderer.drawPage(it.nativeCanvas, score, size.width, 0f, selected = selected) }
         }
     }
 }
@@ -143,7 +144,11 @@ private fun Palette(state: UiState, vm: AppViewModel) {
                 return@Column
             }
             for (string in SanshinString.entries.reversed()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(string.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(40.dp))
                     for (sym in Symbol.entries.filter { it.string == string }) {
                         OutlinedButton(onClick = { vm.setSymbol(sym) }, modifier = Modifier.width(56.dp)) {
@@ -152,8 +157,9 @@ private fun Palette(state: UiState, vm: AppViewModel) {
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { vm.setSymbol(null) }) { Text("空欄") }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = vm::setRest) { Text("○ 休み") }
+                TextButton(onClick = { vm.setSymbol(null) }) { Text("のばし（空白）") }
                 TextButton(onClick = vm::toggleSplit) { Text("2つ割り") }
                 TextButton(onClick = vm::insertCell) { Text("マスを挿入") }
                 TextButton(onClick = vm::deleteCell) { Text("マスを削除") }
@@ -167,12 +173,13 @@ private fun SettingsDialog(
     score: Score,
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
-    onRearrange: (Tuning, Int, Double) -> Unit,
+    onRearrange: (Tuning, Int, Double, Boolean) -> Unit,
 ) {
     var title by remember { mutableStateOf(score.title) }
     var tuning by remember { mutableStateOf(score.tuning) }
     var root by remember { mutableIntStateOf(score.rootMidi) }
     var bpm by remember { mutableDoubleStateOf(score.bpm) }
+    var compact by remember { mutableStateOf(score.compact) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("設定") },
@@ -184,11 +191,16 @@ private fun SettingsDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (t in Tuning.entries) FilterChip(selected = tuning == t, onClick = { tuning = t }, label = { Text(t.label) })
                 }
-                Stepper("合の高さ", PitchNames.name(root), { root-- }, { root++ })
+                Stepper("調子の高さ", PitchNames.tuningLabel(root, tuning), { root = (root - 1).coerceAtLeast(36) }, { root = (root + 1).coerceAtMost(64) })
+                Text("曲と合わないときは、ここを1つずつ変えて「並べ直す」と、すべての文字が正しくずれます。", style = MaterialTheme.typography.bodySmall)
                 Stepper("テンポ", "${bpm.toInt()}", { bpm = (bpm - 1).coerceAtLeast(30.0) }, { bpm = (bpm + 1).coerceAtMost(240.0) })
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(selected = compact, onClick = { compact = true }, label = { Text("空白を詰める") })
+                    FilterChip(selected = !compact, onClick = { compact = false }, label = { Text("リズムどおり") })
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onRename(title.ifBlank { "無題" }); onRearrange(tuning, root, bpm) }) { Text("並べ直す") } },
+        confirmButton = { TextButton(onClick = { onRename(title.ifBlank { "無題" }); onRearrange(tuning, root, bpm, compact) }) { Text("並べ直す") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
     )
 }
@@ -198,7 +210,7 @@ private fun Stepper(label: String, value: String, onMinus: () -> Unit, onPlus: (
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.width(88.dp))
         TextButton(onClick = onMinus) { Text("－") }
-        Text(value, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(56.dp))
+        Text(value, style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = onPlus) { Text("＋") }
     }
 }

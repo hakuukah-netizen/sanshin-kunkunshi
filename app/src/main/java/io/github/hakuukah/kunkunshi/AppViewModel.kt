@@ -259,6 +259,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(selected = next) }
     }
 
+    /** 選んだ枠を休み（○）にする。 */
+    fun setRest() {
+        val (c, s) = _state.value.selected ?: return
+        val old = _state.value.current?.score?.slotOrNull(c, s) ?: return
+        edit { it.replaceSlot(c, s, Slot.REST.copy(sourceSec = old.sourceSec)) }
+        val cells = _state.value.current?.score?.cells ?: return
+        val next = if (s + 1 < cells[c].slots.size) c to s + 1 else if (c + 1 < cells.size) c + 1 to 0 else c to s
+        update { it.copy(selected = next) }
+    }
+
     fun toggleSplit() {
         val (c, _) = _state.value.selected ?: return
         edit { it.toggleSplit(c) }
@@ -281,9 +291,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun rename(title: String) = edit { it.copy(title = title) }
 
     /** 調弦・合の高さ・テンポを変えて並べ直す。手で直した内容は消える。 */
-    fun rearrange(tuning: Tuning, rootMidi: Int, bpm: Double) {
+    fun rearrange(tuning: Tuning, rootMidi: Int, bpm: Double, compact: Boolean) {
         val cur = _state.value.current ?: return
-        val opts = TranscribeOptions(tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title)
+        val opts = TranscribeOptions(tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title, compact)
         viewModelScope.launch {
             val t = withContext(Dispatchers.Default) { Transcriber.arrange(cur.notes, opts, cur.score.durationSec) }
             edit { t.score }

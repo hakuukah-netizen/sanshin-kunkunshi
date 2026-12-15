@@ -14,6 +14,15 @@ class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, privat
         val table = tuning.candidatesBySemitone
         val exact = table[semitone]
         if (exact != null) return Mapped(choose(exact, previous), true, deviation)
+        // 三線の範囲より1オクターブ上下にずれた音（倍音や歌声を拾ったもの）は、オクターブを直して「要確認」にする
+        // （範囲のすぐ外、1半音までのずれは調弦の狂いとみなして、いちばん近い文字に寄せる）
+        val outside = maxOf(tuning.minSemitone - semitone, semitone - tuning.maxSemitone)
+        if (outside > 1) {
+            for (shift in intArrayOf(-12, 12)) {
+                val folded = table[semitone + shift] ?: continue
+                return Mapped(choose(folded, previous), false, deviation)
+            }
+        }
         // 表にない高さは、いちばん近い文字に寄せて「要確認」にする
         val nearest = table.keys.minBy { abs(it - rel) }
         return Mapped(choose(table.getValue(nearest), previous), false, abs(rel - nearest))
@@ -26,14 +35,23 @@ class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, privat
     }
 }
 
-/** 音を拍の格子（1拍 = 1マス、半拍まで）に並べる。 */
+/**
+ * 音を拍の格子（1拍 = 1マス、半拍まで）に並べる。
+ *
+ * 音のないマスは2種類ある。前の音が鳴り続けている「のばし」（空白）と、音が止まっている「休み」（○）。
+ * [compact] のときは、のばしの空白を省き、続く休みは ○ 1つにまとめる（よく見る工工四の書き方）。
+ */
 object Quantizer {
+    /** これより（半音単位で）外れた音は、三線の音ではないとみなす。 */
+    const val MAX_DEVIATION = 1.5
+
     fun quantize(
         notes: List<DetectedNote>,
         mapper: SymbolMapper,
         bpm: Double,
         firstBeatSec: Double,
         lowConfidence: Double = 0.45,
+        compact: Boolean = true,
     ): List<Cell> {
         if (notes.isEmpty()) return listOf(Cell.EMPTY)
         val half = 60.0 / bpm / 2
@@ -51,17 +69,32 @@ object Quantizer {
         fun slotFor(n: DetectedNote?): Slot {
             if (n == null) return Slot(null)
             val m = mapper.map(n.midi, previous)
+            // 三線で出せる高さから大きく外れた音（ベースや雑音）は書かない
+            if (m.deviation > MAX_DEVIATION) return Slot(null)
             previous = m.symbol
             val check = !m.exact || n.confidence < lowConfidence || m.deviation > 0.35
             return Slot(m.symbol, n.confidence, check, n.startSec)
         }
+        val beat = 2 * half
+        val ends = notes.map { it.startSec to it.endSec }
         for (b in 0 until beats) {
             val on = byHalf[2 * b]
             val off = byHalf[2 * b + 1]
-            val first = slotFor(on)
+            if (on == null && off == null) {
+                // 拍のまん中で鳴っている音がなければ休み
+                val mid = firstBeatSec + (b + 0.5) * beat
+                val sounding = ends.any { (s, e) -> s < mid && e > mid }
+                if (sounding) {
+                    if (!compact) cells += Cell.EMPTY
+                } else if (!compact || cells.lastOrNull()?.slots?.singleOrNull()?.rest != true) {
+                    cells += Cell(listOf(Slot.REST))
+                }
+                continue
+            }
+            val first = if (on == null) Slot(null) else slotFor(on)
             cells += if (off == null) Cell(listOf(first)) else Cell(listOf(first, slotFor(off)))
         }
-        return cells
+        return cells.ifEmpty { listOf(Cell.EMPTY) }
     }
 }
 
@@ -72,6 +105,7 @@ data class TranscribeOptions(
     val bpm: Double? = null,
     val firstBeatSec: Double? = null,
     val title: String = "無題",
+    val compact: Boolean = true,
 )
 
 /** 途中経過も含めた解析結果。修正画面で調弦やテンポを変えたときに音の検出からやり直さずに済む。 */
@@ -93,7 +127,8 @@ class Transcriber(private val sampleRate: Int) {
         isCancelled: () -> Boolean = { false },
     ): Transcription {
         val normalized = normalize(samples)
-        val frames = PitchDetector(sampleRate).analyze(normalized, isCancelled)
+        // 歌や伴奏が重なっていても旋律を取れる倍音和の方式を使う（YIN より混ざった音に強い）
+        val frames = MelodyPitchDetector(sampleRate).analyze(normalized, isCancelled)
         val notes = NoteSegmenter().segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE }
         return arrange(notes, options, samples.size.toDouble() / sampleRate)
     }
@@ -114,7 +149,7 @@ class Transcriber(private val sampleRate: Int) {
                 TempoEstimate(options.bpm ?: auto.bpm, options.firstBeatSec ?: auto.firstBeatSec)
             }
             val mapper = SymbolMapper(options.tuning, root.rootMidi, root.centsOffset)
-            val cells = Quantizer.quantize(notes, mapper, tempo.bpm, tempo.firstBeatSec)
+            val cells = Quantizer.quantize(notes, mapper, tempo.bpm, tempo.firstBeatSec, compact = options.compact)
             val score = Score(
                 title = options.title,
                 tuning = options.tuning,
@@ -123,6 +158,7 @@ class Transcriber(private val sampleRate: Int) {
                 firstBeatSec = tempo.firstBeatSec,
                 cells = cells,
                 durationSec = durationSec,
+                compact = options.compact,
             )
             return Transcription(notes, root, tempo, score)
         }

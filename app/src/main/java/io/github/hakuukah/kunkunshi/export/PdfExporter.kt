@@ -3,9 +3,7 @@ package io.github.hakuukah.kunkunshi.export
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import io.github.hakuukah.kunkunshi.core.PitchNames
 import io.github.hakuukah.kunkunshi.core.Score
 import java.io.File
 
@@ -20,29 +18,24 @@ object PdfExporter {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "kunkunshi-${id.take(8)}.pdf")
-        val headerH = 56f
-        val cellSize = (PAGE_H - 2 * MARGIN - headerH) / 12f
+        val footerH = 20f
+        // 列番号の欄（マスの0.55倍）も含めて縦に収まる大きさにする
+        val cellSize = (PAGE_H - 2 * MARGIN - footerH) / 12.55f
         val r = KunkunshiRenderer(cellSize)
-        val perPage = ((PAGE_W - 2 * MARGIN) / r.columnWidth).toInt().coerceAtLeast(1)
+        val perPage = ((PAGE_W - 2 * MARGIN - r.headerWidth) / r.columnWidth).toInt().coerceAtLeast(1)
         val totalCols = r.columnCount(score.cells.size).coerceAtLeast(1)
         val doc = PdfDocument()
         try {
-        val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 18f; color = Color.BLACK; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-        }
-        val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10f; color = Color.DKGRAY }
+        val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9f; color = Color.DKGRAY }
         var col = 0
         var pageNo = 1
         while (col < totalCols) {
             val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
             val c = page.canvas
-            c.drawText(score.title, MARGIN, MARGIN + 14f, title)
-            c.drawText(
-                "${score.tuning.label}　合 = ${PitchNames.name(score.rootMidi)}　♩= ${score.bpm.toInt()}　${pageNo} ページ",
-                MARGIN, MARGIN + 34f, sub,
-            )
             val end = minOf(totalCols, col + perPage)
-            r.draw(c, score, PAGE_W - MARGIN, MARGIN + headerH, col, end)
+            // 曲名などは1ページ目の右端に書く。2ページ目以降は同じ位置を空けて列をそろえる
+            r.drawPage(c, score, PAGE_W - MARGIN, MARGIN, col, end, showHeader = pageNo == 1)
+            c.drawText("右の列から、上から下へ読む　　${pageNo} ページ", MARGIN, PAGE_H - MARGIN + 4f, sub)
             doc.finishPage(page)
             col = end
             pageNo++

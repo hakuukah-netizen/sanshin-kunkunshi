@@ -76,10 +76,11 @@ class ScoreStore(context: Context) {
             put("bpm", sc.bpm)
             put("firstBeatSec", sc.firstBeatSec)
             put("durationSec", sc.durationSec)
+            put("compact", sc.compact)
             put("cells", JSONArray().apply {
                 for (c in sc.cells) put(JSONArray().apply {
                     for (sl in c.slots) put(JSONObject().apply {
-                        put("s", sl.symbol?.char ?: "")
+                        put("s", sl.label)
                         put("c", sl.confidence)
                         put("k", sl.needsCheck)
                         sl.sourceSec?.let { put("t", it) }
@@ -104,6 +105,7 @@ class ScoreStore(context: Context) {
                         confidence = sl.optDouble("c", 1.0),
                         needsCheck = sl.optBoolean("k", false),
                         sourceSec = if (sl.has("t")) sl.getDouble("t") else null,
+                        rest = sl.optString("s") == Slot.REST_MARK,
                     )
                 })
             }.ifEmpty { listOf(Cell.EMPTY) }
@@ -120,6 +122,7 @@ class ScoreStore(context: Context) {
                 firstBeatSec = o.optDouble("firstBeatSec", 0.0),
                 cells = cells,
                 durationSec = o.optDouble("durationSec", 0.0),
+                compact = o.optBoolean("compact", false),
             )
             return StoredScore(o.getString("id"), o.optLong("updatedAt"), score, notes)
         }

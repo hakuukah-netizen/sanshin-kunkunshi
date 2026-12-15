@@ -19,14 +19,17 @@ class NoteSegmenter(
     private val minGapSec: Double = 0.06,
     private val minNoteSec: Double = 0.05,
     private val pitchChangeSemitones: Double = 0.8,
-    private val pitchChangeFrames: Int = 3,
+    private val pitchChangeFrames: Int = 4,
+    private val pitchStableSemitones: Double = 0.6,
     private val releaseFrames: Int = 6,
 ) {
     fun segment(frames: List<Frame>): List<DetectedNote> {
         if (frames.size < 2) return emptyList()
         val hop = frames[1].timeSec - frames[0].timeSec
-        val onsets = findOnsets(frames, hop)
+        val found = findOnsets(frames, hop)
+        val onsets = found.map { it.first }
         val notes = ArrayList<DetectedNote>()
+        val byAttack = ArrayList<Boolean>()
         for ((k, onset) in onsets.withIndex()) {
             val limit = if (k + 1 < onsets.size) onsets[k + 1] else frames.size
             // 無音が続いたら音の終わりとする
@@ -55,13 +58,32 @@ class NoteSegmenter(
             val clarity = voiced.map { frames[it.first].clarity }.average()
             val voicedRatio = voiced.size.toDouble() / (end - onset + 1)
             notes += DetectedNote(startSec, endSec, midi, (clarity * voicedRatio).coerceIn(0.0, 1.0))
+            byAttack += found[k].second
         }
-        return notes
+        return mergeGlides(notes, byAttack)
     }
 
-    private fun findOnsets(frames: List<Frame>, hop: Double): List<Int> {
+    /**
+     * 弾き直しのない「高さの変化」で区切った音が、前の音と同じ高さなら1つにまとめる。
+     * 歌声のしゃくりやビブラートで、同じ音が2つに割れるのを防ぐ。
+     */
+    private fun mergeGlides(notes: List<DetectedNote>, byAttack: List<Boolean>): List<DetectedNote> {
+        val out = ArrayList<DetectedNote>(notes.size)
+        for ((i, n) in notes.withIndex()) {
+            val prev = out.lastOrNull()
+            if (prev != null && !byAttack[i] && kotlin.math.abs(n.midi - prev.midi) < 0.5 && n.startSec - prev.endSec < 0.08) {
+                out[out.size - 1] = prev.copy(endSec = n.endSec)
+            } else {
+                out += n
+            }
+        }
+        return out
+    }
+
+    /** 音の始まりのフレームと、それが弾いた音量の立ち上がり（true）か高さの変化（false）か。 */
+    private fun findOnsets(frames: List<Frame>, hop: Double): List<Pair<Int, Boolean>> {
         val minGap = (minGapSec / hop).toInt().coerceAtLeast(1)
-        val onsets = ArrayList<Int>()
+        val onsets = ArrayList<Pair<Int, Boolean>>()
         var last = -minGap
         var currentPitch: Double? = null
         var changeRun = 0
@@ -76,8 +98,12 @@ class NoteSegmenter(
                 kotlin.math.abs(f.midi - currentPitch) >= pitchChangeSemitones
             ) {
                 changeRun++
-                if (changeRun >= pitchChangeFrames && i - last >= minGap) {
-                    onsets += i - pitchChangeFrames + 1
+                // 新しい高さが落ち着いてから区切る（しゃくりの途中の高さでは区切らない）
+                val run = (i - changeRun + 1..i).mapNotNull { frames[it].midi }
+                val stable = run.size == changeRun && (run.max() - run.min()) <= pitchStableSemitones
+                if (!stable && changeRun >= pitchChangeFrames) changeRun = pitchChangeFrames - 1
+                if (stable && changeRun >= pitchChangeFrames && i - last >= minGap) {
+                    onsets += (i - pitchChangeFrames + 1) to false
                     last = i - pitchChangeFrames + 1
                     currentPitch = f.midi
                     changeRun = 0
@@ -88,7 +114,7 @@ class NoteSegmenter(
             }
             if (isOnset) {
                 // 立ち上がりの数フレームは音量が増え続けるので、山の手前まで進めて重複を避ける
-                onsets += i
+                onsets += i to true
                 last = i
                 currentPitch = f.midi
             } else if (f.midi != null && currentPitch == null) {

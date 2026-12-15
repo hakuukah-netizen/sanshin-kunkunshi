@@ -26,6 +26,7 @@ enum class Symbol(val char: String, val string: SanshinString, val fret: Int) {
     ROKU("六", SanshinString.MEEJIN, 4),
     SHICHI("七", SanshinString.MEEJIN, 5),
     HACHI("八", SanshinString.MEEJIN, 7),
+    KU("九", SanshinString.MEEJIN, 9),
     ;
 
     companion object {
