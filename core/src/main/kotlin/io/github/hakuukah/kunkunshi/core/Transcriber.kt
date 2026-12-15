@@ -16,12 +16,9 @@ class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, privat
         if (exact != null) return Mapped(choose(exact, previous), true, deviation)
         // 三線の範囲より1オクターブ上下にずれた音（倍音や歌声を拾ったもの）は、オクターブを直して「要確認」にする
         // （範囲のすぐ外、1半音までのずれは調弦の狂いとみなして、いちばん近い文字に寄せる）
-        val outside = maxOf(tuning.minSemitone - semitone, semitone - tuning.maxSemitone)
-        if (outside > 1) {
-            for (shift in intArrayOf(-12, 12)) {
-                val folded = table[semitone + shift] ?: continue
-                return Mapped(choose(folded, previous), false, deviation)
-            }
+        // 合より低い音は三線では出ないので、上に移さない（ベースなどの音）
+        if (semitone - tuning.maxSemitone > 1) {
+            table[semitone - 12]?.let { return Mapped(choose(it, previous), false, deviation) }
         }
         // 表にない高さは、いちばん近い文字に寄せて「要確認」にする
         val nearest = table.keys.minBy { abs(it - rel) }
@@ -45,6 +42,9 @@ class SymbolMapper(private val tuning: Tuning, private val rootMidi: Int, privat
 object Quantizer {
     /** これより（半音単位で）外れた音は、三線の音ではないとみなす。 */
     const val MAX_DEVIATION = 1.5
+
+    /** 裏拍（半拍）の音として書く最低の確かさ。 */
+    var OFFBEAT_MIN_CONFIDENCE = 0.7
 
     fun quantize(
         notes: List<DetectedNote>,
@@ -94,7 +94,10 @@ object Quantizer {
                 continue
             }
             val first = if (on == null) Slot.REST else slotFor(on)
-            cells += if (off == null) Cell(listOf(first)) else Cell(listOf(first, slotFor(off)))
+            // 裏拍の音は、はっきりしたものだけ書く。表と同じ文字なら同じ音の続き（歌や伴奏の揺れ）とみなす
+            val second = off?.takeIf { it.confidence >= OFFBEAT_MIN_CONFIDENCE }?.let { slotFor(it) }
+                ?.takeIf { it.symbol != null && it.symbol != first.symbol }
+            cells += if (second == null) Cell(listOf(first)) else Cell(listOf(first, second))
         }
         return cells.ifEmpty { listOf(Cell.EMPTY) }
     }
@@ -131,13 +134,28 @@ class Transcriber(private val sampleRate: Int) {
         val normalized = normalize(samples)
         // 歌や伴奏が重なっていても旋律を取れる倍音和の方式を使う（YIN より混ざった音に強い）
         val frames = MelodyPitchDetector(sampleRate).analyze(normalized, isCancelled)
-        val notes = NoteSegmenter().segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE }
+        val notes = withoutBass(NoteSegmenter().segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE })
         return arrange(notes, options, samples.size.toDouble() / sampleRate)
     }
 
     companion object {
         /** 三線で出る音の高さの範囲（倍音や雑音を除くため）。 */
         val SANSHIN_MIDI_RANGE = 38.0..88.0
+
+        /**
+         * 旋律よりずっと低い音（ベースやギターの低音）を除く。
+         * 三線の旋律は合（いちばん低い音）から1オクターブ半くらいの幅に収まる。
+         * 高いほうの音（上から25%）より [BASS_BELOW] 半音以上低い音は旋律ではないとみなす。
+         * （低い音がたくさん鳴る曲でも、高いほうの音を基準にすればずれない）
+         */
+        fun withoutBass(notes: List<DetectedNote>): List<DetectedNote> {
+            if (notes.size < 8) return notes
+            val sorted = notes.map { it.midi }.sorted()
+            val upper = sorted[(sorted.size * 0.75).toInt().coerceAtMost(sorted.size - 1)]
+            return notes.filter { it.midi > upper - BASS_BELOW }
+        }
+
+        const val BASS_BELOW = 16.0
 
         /** 検出済みの音から、調弦・テンポを決めて工工四に並べる。 */
         fun arrange(notes: List<DetectedNote>, options: TranscribeOptions, durationSec: Double): Transcription {

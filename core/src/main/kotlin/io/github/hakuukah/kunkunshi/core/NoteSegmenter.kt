@@ -6,6 +6,8 @@ data class DetectedNote(
     val endSec: Double,
     val midi: Double,
     val confidence: Double,
+    /** 弾いた瞬間の音量の跳ね上がり（直前の何倍か）。撥弦の三線は大きく、歌は小さい。 */
+    val attack: Double = 1.0,
 )
 
 /**
@@ -57,7 +59,10 @@ class NoteSegmenter(
             val midi = median(head.map { it.second })
             val clarity = voiced.map { frames[it.first].clarity }.average()
             val voicedRatio = voiced.size.toDouble() / (end - onset + 1)
-            notes += DetectedNote(startSec, endSec, midi, (clarity * voicedRatio).coerceIn(0.0, 1.0))
+            val before = (maxOf(0, onset - 6) until onset).minOfOrNull { frames[it].rms } ?: 0.0
+            val peak = (onset until minOf(limit, onset + 6)).maxOf { frames[it].rms }
+            val attack = if (!found[k].second) 1.0 else (peak / before.coerceAtLeast(1e-4)).coerceAtMost(100.0)
+            notes += DetectedNote(startSec, endSec, midi, (clarity * voicedRatio).coerceIn(0.0, 1.0), attack)
             byAttack += found[k].second
         }
         return mergeGlides(notes, byAttack)

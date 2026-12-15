@@ -40,13 +40,15 @@ object RootEstimator {
             var fit = 0.0
             for (n in notes) {
                 val s = (n.midi - offset).roundToInt() - root
-                if (s in semis) fit += n.confidence
+                // 三線の範囲より上の音は、1オクターブ下で数える（歌を拾ったときなど。SymbolMapper と同じ扱い）
+                if (s in semis || (s > tuning.maxSemitone + 1 && s - 12 in semis)) fit += n.confidence
             }
             val ratio = fit / total
             // 本調子では、合を完全4度ずらしても同じ文字の表に当てはまることが多い（例: 合 = E と A）。
             // そのときは、低い音が合に近いほうを選ぶ。さらに同点なら、よくある高さ（preferredRoot）に近いほう
             val gap = low - root
-            val lowPenalty = if (gap >= -1) gap.coerceAtLeast(0.0) * 0.004 else 0.0
+            // 歌を1オクターブ上で拾った場合もあるので、オクターブ違いは同じとみなす
+            val lowPenalty = if (gap >= -1) (gap.coerceAtLeast(0.0) % 12.0) * 0.004 else 0.0
             val score = ratio - lowPenalty - abs(root - preferredRoot) * 0.002
             if (score > bestScore) {
                 bestScore = score
