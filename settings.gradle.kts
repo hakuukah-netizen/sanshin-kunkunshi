@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "sanshin-kunkunshi"
-include(":core", ":app")
+include(":core", ":app", ":eval")
