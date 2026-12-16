@@ -136,18 +136,53 @@ data class Transcription(
  * 音声（モノラル、-1〜1）から工工四の下書きを作る。
  * 音声はこの関数の中だけで使い、どこにも保存しない。
  */
-class Transcriber(private val sampleRate: Int) {
+class Transcriber(
+    private val sampleRate: Int,
+    /** 学習済みの音高モデル（SwiftF0）。null か、動かせなかったときは倍音和の方式を使う。 */
+    private val pitchModel: FramePitchModel? = null,
+) {
+    /** 最後の [transcribe] で学習済みモデルを使えたか。 */
+    var usedPitchModel: Boolean = false
+        private set
+
+    /** 最後の [transcribe] で学習済みモデルが失敗したときの理由（倍音和の方式で続けた）。 */
+    var pitchModelError: Throwable? = null
+        private set
+
     fun transcribe(
         samples: FloatArray,
         options: TranscribeOptions = TranscribeOptions(),
         isCancelled: () -> Boolean = { false },
     ): Transcription {
         val normalized = normalize(samples)
-        // 歌や伴奏が重なっていても旋律を取れる倍音和の方式を使う（YIN より混ざった音に強い）
-        val frames = MelodyPitchDetector(sampleRate).analyze(normalized, isCancelled)
+        val frames = detectFrames(normalized, isCancelled)
         val segmenter = if (options.melody) NoteSegmenter(pitchFromWholeNote = true) else NoteSegmenter()
         val notes = withoutBass(segmenter.segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE })
         return arrange(notes, options, samples.size.toDouble() / sampleRate)
+    }
+
+    /**
+     * 旋律の高さをフレームごとに取る。学習済みモデルがあれば使い（伴奏が重なっても旋律を取り違えにくい）、
+     * なければ・失敗したら倍音和の方式（YIN より混ざった音に強い）を使う。
+     */
+    private fun detectFrames(x: FloatArray, isCancelled: () -> Boolean): List<Frame> {
+        usedPitchModel = false
+        pitchModelError = null
+        if (pitchModel != null && sampleRate == 16000) {
+            try {
+                val frames = NeuralPitchDetector(pitchModel, sampleRate).analyze(x, isCancelled)
+                usedPitchModel = true
+                return frames
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // モデルを動かせない端末やメモリ不足のときは、倍音和の方式で続ける
+                pitchModelError = e
+            } catch (e: OutOfMemoryError) {
+                pitchModelError = e
+            }
+        }
+        return MelodyPitchDetector(sampleRate).analyze(x, isCancelled)
     }
 
     companion object {

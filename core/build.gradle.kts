@@ -14,5 +14,8 @@ kotlin {
 }
 
 dependencies {
+    // ONNX Runtime はアプリ側（onnxruntime-android）が持つ。core では型だけ使い、テストでは JVM 版で本物のモデルを動かす
+    compileOnly(libs.onnxruntime.jvm)
+    testImplementation(libs.onnxruntime.jvm)
     testImplementation(libs.junit)
 }
