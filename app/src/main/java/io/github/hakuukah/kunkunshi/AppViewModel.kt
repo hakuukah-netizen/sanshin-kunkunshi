@@ -1,6 +1,7 @@
 package io.github.hakuukah.kunkunshi
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.hakuukah.kunkunshi.audio.AudioFileDecoder
@@ -15,6 +16,7 @@ import io.github.hakuukah.kunkunshi.core.Symbol
 import io.github.hakuukah.kunkunshi.core.TranscribeOptions
 import io.github.hakuukah.kunkunshi.core.Simplifier
 import io.github.hakuukah.kunkunshi.core.VocalSeparator
+import io.github.hakuukah.kunkunshi.audio.OnnxPitchModel
 import io.github.hakuukah.kunkunshi.audio.OnnxVocalModel
 import io.github.hakuukah.kunkunshi.core.Transcriber
 import io.github.hakuukah.kunkunshi.core.Tuning
@@ -35,6 +37,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private const val TAG = "Kunkunshi"
 
 sealed interface Screen {
     data object Home : Screen
@@ -229,12 +233,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val input = separated ?: audio
         update { it.copy(busyMessage = "工工四に起こしています") }
         val result = withContext(Dispatchers.Default) {
-            Transcriber(Resampler.ANALYSIS_RATE).transcribe(
-                input,
-                TranscribeOptions(tuning = _state.value.tuningForNext, rootMidi = _state.value.rootForNext, title = title,
-                    melody = _state.value.melodyForNext),
-                isCancelled = { job?.isCancelled == true },
-            )
+            // 音の高さは学習済みモデル（SwiftF0）で取る。読み込めない端末では倍音和の方式で続ける
+            val pitchModel = try {
+                OnnxPitchModel.load(getApplication())
+            } catch (e: Throwable) {
+                Log.w(TAG, "音高モデルを読み込めないので倍音和の方式で続けます", e)
+                null
+            }
+            try {
+                val transcriber = Transcriber(Resampler.ANALYSIS_RATE, pitchModel)
+                transcriber.transcribe(
+                    input,
+                    TranscribeOptions(tuning = _state.value.tuningForNext, rootMidi = _state.value.rootForNext, title = title,
+                        melody = _state.value.melodyForNext),
+                    isCancelled = { job?.isCancelled == true },
+                ).also {
+                    transcriber.pitchModelError?.let { e -> Log.w(TAG, "音高モデルが失敗したので倍音和の方式で続けました", e) }
+                }
+            } finally {
+                pitchModel?.close()
+            }
         }
         if (result.notes.isEmpty()) {
             update { it.copy(error = "三線の音を見つけられませんでした。音量を上げるか、スピーカーに近づけてもう一度試してください") }
