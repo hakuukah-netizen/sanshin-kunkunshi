@@ -81,6 +81,7 @@ class ScoreStore(context: Context) {
             put("durationSec", sc.durationSec)
             put("compact", sc.compact)
             put("melody", sc.melody)
+            sc.beatTimes?.let { b -> put("beats", JSONArray().apply { for (t in b) put(t) }) }
             put("cells", JSONArray().apply {
                 for (c in sc.cells) put(JSONArray().apply {
                     for (sl in c.slots) put(JSONObject().apply {
@@ -118,6 +119,8 @@ class ScoreStore(context: Context) {
                 val a = notesJson.getJSONArray(i)
                 DetectedNote(a.getDouble(0), a.getDouble(1), a.getDouble(2), a.getDouble(3))
             }
+            val beats = o.optJSONArray("beats")?.let { a -> (0 until a.length()).map { a.getDouble(it) } }
+                ?.takeIf { it.size >= 2 && it.zipWithNext().all { (x, y) -> y > x } }
             val score = Score(
                 title = o.optString("title", "無題"),
                 tuning = runCatching { Tuning.valueOf(o.getString("tuning")) }.getOrDefault(Tuning.HONCHOSHI),
@@ -128,6 +131,7 @@ class ScoreStore(context: Context) {
                 durationSec = o.optDouble("durationSec", 0.0),
                 compact = o.optBoolean("compact", false),
                 melody = o.optBoolean("melody", false),
+                beatTimes = beats,
             )
             val pair = o.optString("pairId").takeIf { it.isNotEmpty() && runCatching { UUID.fromString(it) }.isSuccess }
             return StoredScore(o.getString("id"), o.optLong("updatedAt"), score, notes, pair)

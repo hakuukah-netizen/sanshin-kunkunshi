@@ -373,7 +373,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 調弦・合の高さ・テンポを変えて並べ直す。手で直した内容は消える。 */
     fun rearrange(tuning: Tuning, rootMidi: Int, bpm: Double, compact: Boolean) {
         val cur = _state.value.current ?: return
-        val opts = TranscribeOptions(tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title, compact, cur.score.melody)
+        // テンポを変えなかったときは、揺れについていく拍の位置をそのまま使う。変えたときは一定のテンポで並べ直す
+        val beats = cur.score.beatTimes?.takeIf { bpm == cur.score.bpm }
+        val opts = TranscribeOptions(
+            tuning, rootMidi, bpm, cur.score.firstBeatSec, cur.score.title, compact, cur.score.melody, beatTimes = beats,
+        )
         viewModelScope.launch {
             val t = withContext(Dispatchers.Default) { Transcriber.arrange(cur.notes, opts, cur.score.durationSec) }
             // かんたん版を並べ直したときは、並べ直した結果をもう一度そぎ落とす

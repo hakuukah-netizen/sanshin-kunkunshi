@@ -62,13 +62,29 @@ object Quantizer {
         firstBeatSec: Double,
         lowConfidence: Double = 0.45,
         compact: Boolean = false,
+        /** テンポの揺れについていく拍の時刻（各マスの頭）。null なら bpm と firstBeatSec の一定の格子。 */
+        beatTimes: List<Double>? = null,
     ): List<Cell> {
         if (notes.isEmpty()) return listOf(Cell.EMPTY)
         val half = 60.0 / bpm / 2
+        val grid = beatTimes?.takeIf { it.size >= 2 }?.let { BeatTracker.halfGrid(it, extend = 0) }
+        // 半拍の格子の何番目か。拍の時刻があればその格子、なければ一定の間隔
+        fun halfIndex(t: Double): Int {
+            if (grid == null) return ((t - firstBeatSec) / half).roundToInt().coerceAtLeast(0)
+            if (t <= grid.last()) return BeatTracker.nearest(grid, t)
+            // 最後の拍より後は、最後の間隔のまま延ばす
+            val step = grid[grid.size - 1] - grid[grid.size - 2]
+            return grid.size - 1 + ((t - grid.last()) / step).roundToInt()
+        }
+        fun halfTime(i: Int): Double {
+            if (grid == null) return firstBeatSec + i * half
+            if (i < grid.size) return grid[i]
+            return grid.last() + (i - grid.size + 1) * (grid[grid.size - 1] - grid[grid.size - 2])
+        }
         // 半拍の位置ごとに、いちばん自信のある音を1つだけ残す
         val byHalf = sortedMapOf<Int, DetectedNote>()
         for (n in notes) {
-            val idx = ((n.startSec - firstBeatSec) / half).roundToInt().coerceAtLeast(0)
+            val idx = halfIndex(n.startSec)
             val cur = byHalf[idx]
             if (cur == null || n.confidence > cur.confidence) byHalf[idx] = n
         }
@@ -85,7 +101,6 @@ object Quantizer {
             val check = !m.exact || n.confidence < lowConfidence || m.deviation > 0.35
             return Slot(m.symbol, n.confidence, check, n.startSec)
         }
-        val beat = 2 * half
         val ends = notes.map { it.startSec to it.endSec }
         for (b in 0 until beats) {
             val on = byHalf[2 * b]
@@ -97,7 +112,7 @@ object Quantizer {
                     continue
                 }
                 // 詰めるときは、のばしは省き、音が止まっている拍だけ ○（続く休みは1つ）
-                val mid = firstBeatSec + (b + 0.5) * beat
+                val mid = halfTime(2 * b + 1)
                 val sounding = ends.any { (s, e) -> s < mid && e > mid }
                 if (!sounding && cells.lastOrNull()?.slots?.singleOrNull()?.rest != true) cells += Cell(listOf(Slot.REST))
                 continue
@@ -122,6 +137,10 @@ data class TranscribeOptions(
     val compact: Boolean = false,
     /** 三線以外の曲のメロディーを、三線で弾ける高さに移して書く。 */
     val melody: Boolean = false,
+    /** 拍の時刻（各マスの頭）。bpm と一緒に指定すると、テンポの揺れについていく区切りをそのまま使う。 */
+    val beatTimes: List<Double>? = null,
+    /** テンポの揺れについていく拍の推定を使うか（オフにすると一定のテンポ）。 */
+    val followTempo: Boolean = true,
 )
 
 /** 途中経過も含めた解析結果。修正画面で調弦やテンポを変えたときに音の検出からやり直さずに済む。 */
@@ -175,13 +194,21 @@ class Transcriber(private val sampleRate: Int) {
             val root = options.rootMidi?.let { auto.copy(rootMidi = it) } ?: auto
             // テンポを指定されたときは推定しない（並べ直しを速くするため）
             val tempo = if (options.bpm != null && options.firstBeatSec != null) {
-                TempoEstimate(options.bpm, options.firstBeatSec)
+                TempoEstimate(options.bpm, options.firstBeatSec, options.beatTimes)
             } else {
                 val auto = TempoEstimator.estimate(notes, fixedBpm = options.bpm)
-                TempoEstimate(options.bpm ?: auto.bpm, options.firstBeatSec ?: auto.firstBeatSec)
+                val uniform = TempoEstimate(options.bpm ?: auto.bpm, options.firstBeatSec ?: auto.firstBeatSec)
+                // テンポを指定されていなければ、演奏の揺れについていく拍の位置を探す
+                if (options.bpm == null && options.firstBeatSec == null && options.followTempo) {
+                    BeatTracker.track(notes, uniform, durationSec)
+                } else {
+                    uniform
+                }
             }
             val mapper = SymbolMapper(options.tuning, root.rootMidi, root.centsOffset, foldLow = options.melody)
-            val cells = Quantizer.quantize(notes, mapper, tempo.bpm, tempo.firstBeatSec, compact = options.compact)
+            val cells = Quantizer.quantize(
+                notes, mapper, tempo.bpm, tempo.firstBeatSec, compact = options.compact, beatTimes = tempo.beatTimes,
+            )
             val score = Score(
                 title = options.title,
                 tuning = options.tuning,
@@ -192,6 +219,7 @@ class Transcriber(private val sampleRate: Int) {
                 durationSec = durationSec,
                 compact = options.compact,
                 melody = options.melody,
+                beatTimes = tempo.beatTimes,
             )
             return Transcription(notes, root, tempo, score)
         }

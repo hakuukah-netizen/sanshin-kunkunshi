@@ -73,7 +73,10 @@ object RootEstimator {
     }
 }
 
-data class TempoEstimate(val bpm: Double, val firstBeatSec: Double)
+/**
+ * @param beatTimes テンポの揺れについていく場合の、各拍（1マス）の頭の時刻。null なら一定のテンポ（bpm と firstBeatSec で決まる）。
+ */
+data class TempoEstimate(val bpm: Double, val firstBeatSec: Double, val beatTimes: List<Double>? = null)
 
 object TempoEstimator {
     /**

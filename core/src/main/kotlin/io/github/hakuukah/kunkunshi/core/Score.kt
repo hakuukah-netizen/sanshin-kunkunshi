@@ -52,6 +52,8 @@ data class Score(
     val compact: Boolean = false,
     /** メロディーモード（三線以外の曲を移したもの）で作ったか。 */
     val melody: Boolean = false,
+    /** テンポの揺れについていく場合の、各拍（マス）の頭の時刻。null なら一定のテンポ。 */
+    val beatTimes: List<Double>? = null,
 ) {
     val symbolCount: Int get() = cells.sumOf { c -> c.slots.count { it.symbol != null } }
     val needsCheckCount: Int get() = cells.sumOf { c -> c.slots.count { it.needsCheck } }
