@@ -136,15 +136,22 @@ data class Transcription(
  * 音声（モノラル、-1〜1）から工工四の下書きを作る。
  * 音声はこの関数の中だけで使い、どこにも保存しない。
  */
-class Transcriber(private val sampleRate: Int) {
+class Transcriber(
+    private val sampleRate: Int,
+    /** 旋律の道筋を選ぶ方法。null ならフレームごとにいちばん目立つ高さをそのまま使う（v0.7 までの方式）。 */
+    private val tracker: MelodyTracker? = MelodyTracker(),
+) {
     fun transcribe(
         samples: FloatArray,
         options: TranscribeOptions = TranscribeOptions(),
         isCancelled: () -> Boolean = { false },
     ): Transcription {
         val normalized = normalize(samples)
-        // 歌や伴奏が重なっていても旋律を取れる倍音和の方式を使う（YIN より混ざった音に強い）
-        val frames = MelodyPitchDetector(sampleRate).analyze(normalized, isCancelled)
+        // 歌や伴奏が重なっていても旋律を取れる倍音和の方式を使う（YIN より混ざった音に強い）。
+        // そのうえで、伴奏へ一瞬飛んだ高さを、前後とつながる自然な旋律の道筋に直す（MelodyTracker）
+        val detector = MelodyPitchDetector(sampleRate).also { it.keepSalience = tracker != null }
+        val raw = detector.analyze(normalized, isCancelled)
+        val frames = tracker?.track(raw, detector.salience, detector.semitoneBase, detector.semitoneCount) ?: raw
         val segmenter = if (options.melody) NoteSegmenter(pitchFromWholeNote = true) else NoteSegmenter()
         val notes = withoutBass(segmenter.segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE })
         return arrange(notes, options, samples.size.toDouble() / sampleRate)

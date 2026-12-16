@@ -29,6 +29,18 @@ class MelodyPitchDetector(
     private val candidates = generateSequence(minMidi) { it + stepSemitones }.takeWhile { it <= maxMidi }.toList().toDoubleArray()
     private val weights = DoubleArray(harmonics) { 0.84.pow(it) }
 
+    /** 半音ごとの候補（[MelodyTracker] で使う）。semitones[k] = minMidi を切り上げた高さ + k。 */
+    val semitoneBase: Int = kotlin.math.ceil(minMidi).toInt()
+    val semitoneCount: Int = kotlin.math.floor(maxMidi).toInt() - semitoneBase + 1
+
+    /**
+     * フレームごとの「半音ごとの目立ち具合」。[analyze] で [keepSalience] のときだけ埋まる。
+     * 無音のフレームは null。値は (強さ, 細かい高さ) の組を交互に並べたもの。
+     */
+    var salience: List<FloatArray?> = emptyList()
+        private set
+    var keepSalience: Boolean = false
+
     fun analyze(samples: FloatArray, isCancelled: () -> Boolean = { false }): List<Frame> {
         val frames = ArrayList<Frame>()
         if (samples.size < windowSize) return frames
@@ -39,6 +51,8 @@ class MelodyPitchDetector(
         val binHz = sampleRate.toDouble() / fftSize
         var start = 0
         var last: Frame? = null
+        val salOut = ArrayList<FloatArray?>()
+        var lastSal: FloatArray? = null
         while (start + windowSize <= samples.size) {
             if ((frames.size and 255) == 0 && isCancelled()) throw java.util.concurrent.CancellationException()
             val time = (start + windowSize / 2).toDouble() / sampleRate
@@ -46,6 +60,7 @@ class MelodyPitchDetector(
             val rms = PitchDetector.rms(samples, start + windowSize / 4, windowSize / 2)
             if (rms < silenceRms) {
                 frames += Frame(time, null, rms, 0.0).also { last = null }
+                if (keepSalience) salOut += null
                 start += hopSize
                 continue
             }
@@ -53,6 +68,7 @@ class MelodyPitchDetector(
             val prev = last
             if (frames.size % 2 == 1 && prev != null) {
                 frames += Frame(time, prev.midi, rms, prev.clarity).also { last = null }
+                if (keepSalience) salOut += lastSal
                 start += hopSize
                 continue
             }
@@ -89,8 +105,22 @@ class MelodyPitchDetector(
             val clarity = if (sal[best] <= 0) 0.0 else ((sal[best] - median) / sal[best]).coerceIn(0.0, 1.0)
             val midi = if (clarity >= minClarity) refine(mag, candidates[best], binHz) else null
             frames += Frame(time, midi, rms, clarity).also { last = it }
+            if (keepSalience) {
+                val out = FloatArray(semitoneCount * 2)
+                val med = median
+                for (c in candidates.indices) {
+                    val k = kotlin.math.round(candidates[c]).toInt() - semitoneBase
+                    if (k !in 0 until semitoneCount) continue
+                    val v = ((sal[c] - med) / sal[best].coerceAtLeast(1e-9)).toFloat()
+                    if (v > out[2 * k]) { out[2 * k] = v; out[2 * k + 1] = candidates[c].toFloat() }
+                }
+                for (k in 0 until semitoneCount) if (out[2 * k + 1] == 0f) out[2 * k + 1] = (semitoneBase + k).toFloat()
+                salOut += out
+                lastSal = out
+            }
             start += hopSize
         }
+        if (keepSalience) salience = salOut
         return frames
     }
 
