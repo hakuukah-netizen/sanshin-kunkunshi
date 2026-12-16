@@ -151,7 +151,7 @@ class Transcriber(
         // そのうえで、伴奏へ一瞬飛んだ高さを、前後とつながる自然な旋律の道筋に直す（MelodyTracker）
         val detector = MelodyPitchDetector(sampleRate).also { it.keepSalience = tracker != null }
         val raw = detector.analyze(normalized, isCancelled)
-        val frames = tracker?.track(raw, detector.salience, detector.semitoneBase, detector.semitoneCount) ?: raw
+        val frames = tracker?.track(raw, detector.salience, detector.semitoneBase, detector.semitoneCount, isCancelled) ?: raw
         val segmenter = if (options.melody) NoteSegmenter(pitchFromWholeNote = true) else NoteSegmenter()
         val notes = withoutBass(segmenter.segment(frames).filter { it.midi in SANSHIN_MIDI_RANGE })
         return arrange(notes, options, samples.size.toDouble() / sampleRate)

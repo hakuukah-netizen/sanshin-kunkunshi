@@ -108,10 +108,11 @@ class MelodyPitchDetector(
             if (keepSalience) {
                 val out = FloatArray(semitoneCount * 2)
                 val med = median
+                val top = sorted.last().coerceAtLeast(1e-9)
                 for (c in candidates.indices) {
                     val k = kotlin.math.round(candidates[c]).toInt() - semitoneBase
                     if (k !in 0 until semitoneCount) continue
-                    val v = ((sal[c] - med) / sal[best].coerceAtLeast(1e-9)).toFloat()
+                    val v = ((sal[c] - med) / top).toFloat()
                     if (v > out[2 * k]) { out[2 * k] = v; out[2 * k + 1] = candidates[c].toFloat() }
                 }
                 for (k in 0 until semitoneCount) if (out[2 * k + 1] == 0f) out[2 * k + 1] = (semitoneBase + k).toFloat()

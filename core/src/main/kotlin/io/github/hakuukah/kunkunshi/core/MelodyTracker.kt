@@ -25,7 +25,13 @@ class MelodyTracker(
     val unvoicedLevel: Double = 0.25,
     val jumpCap: Int = 4,
 ) {
-    fun track(frames: List<Frame>, salience: List<FloatArray?>, semitoneBase: Int, semitoneCount: Int): List<Frame> {
+    fun track(
+        frames: List<Frame>,
+        salience: List<FloatArray?>,
+        semitoneBase: Int,
+        semitoneCount: Int,
+        isCancelled: () -> Boolean = { false },
+    ): List<Frame> {
         val n = frames.size
         if (n == 0 || salience.size != n) return frames
         val k = semitoneCount
@@ -40,11 +46,11 @@ class MelodyTracker(
             return ln(sal[2 * s].toDouble().coerceAtLeast(0.0) + eps)
         }
         val score = DoubleArray(states) { emit(0, it) }
-        // 戻り道（どの状態から来たか）。状態は 41 個ほどなので 1 バイトで足りる
-        require(states <= Byte.MAX_VALUE) { "候補が多すぎる" }
-        val back = Array(n) { ByteArray(states) }
+        // 戻り道（どの状態から来たか）。状態は 41 個ほどなので 2 バイトで十分
+        val back = Array(n) { ShortArray(states) }
         val next = DoubleArray(states)
         for (t in 1 until n) {
+            if ((t and 1023) == 0 && isCancelled()) throw java.util.concurrent.CancellationException()
             // 鳴っている状態へ: 前が無音なら voicingCost、前が別の高さなら changeCost + 跳びの罰。
             // 全部の組を調べるので O(k²) だが、k は 40 程度なので5分の曲でも数千万回の足し算で済む
             var bestVoiced = 0
@@ -59,10 +65,10 @@ class MelodyTracker(
                     if (v > best) { best = v; arg = p }
                 }
                 next[s] = best + emit(t, s)
-                back[t][s] = arg.toByte()
+                back[t][s] = arg.toShort()
             }
             val toU = maxOf(score[u], score[bestVoiced] - voicingCost)
-            back[t][u] = (if (score[u] >= score[bestVoiced] - voicingCost) u else bestVoiced).toByte()
+            back[t][u] = (if (score[u] >= score[bestVoiced] - voicingCost) u else bestVoiced).toShort()
             next[u] = toU + emit(t, u)
             // 長い曲で値が小さくなり続けないよう、最大を 0 にそろえる（選ぶ道筋は変わらない）
             val top = next.max()
